@@ -21,7 +21,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, SHGetKnownFolderPath, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, SW_SHOWNORMAL,
+    MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, SW_SHOWNORMAL,
 };
 
 pub use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_PublicDesktop, FOLDERID_PublicDocuments};
@@ -64,17 +64,17 @@ pub fn now() -> String {
 }
 
 // ------------------------------- Dialogues -------------------------------
-/// Fenetre proprietaire des boites de dialogue (HWND de la fenetre principale).
-static OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-pub fn set_owner(hwnd: isize) { OWNER.store(hwnd, std::sync::atomic::Ordering::Relaxed); }
+// Dialogues au style de l'application (sombre, ASCII), utilisables depuis le thread du moteur.
+use crate::ui::dialog::{self, Kind};
+pub fn info(title: &str, text: &str) { dialog::show(title, text, Kind::Info); }
+pub fn warn(title: &str, text: &str) { dialog::show(title, text, Kind::Warn); }
+pub fn ask(title: &str, text: &str) -> bool { dialog::show(title, text, Kind::Ask) }
 
-fn msgbox(text: &str, title: &str, style: u32) -> i32 {
-    let owner = OWNER.load(std::sync::atomic::Ordering::Relaxed) as *mut core::ffi::c_void;
-    unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide(title).as_ptr(), style | MB_TOPMOST | MB_SETFOREGROUND) }
+/// Boite systeme minimale : seulement pour les erreurs fatales (panique), quand l'interface
+/// elle-meme peut etre en cause.
+pub fn fatal(title: &str, text: &str) {
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide(title).as_ptr(), MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND); }
 }
-pub fn info(title: &str, text: &str) { msgbox(text, title, MB_OK | MB_ICONINFORMATION); }
-pub fn warn(title: &str, text: &str) { msgbox(text, title, MB_OK | MB_ICONWARNING); }
-pub fn ask(title: &str, text: &str) -> bool { msgbox(text, title, MB_YESNO | MB_ICONQUESTION) == IDYES }
 
 // ------------------------------- Lancement -------------------------------
 /// ShellExecute "open" (URL, protocole, dossier, programme). Renvoie true si lance.

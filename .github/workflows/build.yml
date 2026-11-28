@@ -61,3 +61,18 @@ jobs:
           generate_release_notes: true
           make_latest: true
           files: target/release/mighelper.exe
+
+      # Version deja publiee : l'exe va dans la prerelease "preview" (build de developpement),
+      # ignoree par la mise a jour automatique (qui ne lit que la derniere release stable).
+      - name: Mettre a jour la preview
+        if: github.ref == 'refs/heads/main' && steps.ver.outputs.exists == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: preview
+          name: Preview (build de developpement)
+          body: "Build de developpement du commit ${{ github.sha }} (version ${{ steps.ver.outputs.version }}). Non proposee par la mise a jour automatique."
+          prerelease: true
+          make_latest: false
+          target_commitish: ${{ github.sha }}
+          files: target/release/mighelper.exe
+          overwrite_files: true
