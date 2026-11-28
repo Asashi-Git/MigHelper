@@ -263,7 +263,7 @@ pub fn sauvegarde_complete(ctx: &mut Ctx, root: Option<&Path>, date: &str) -> Op
                 Lancement::SansFenetre => {
                     ctx.log("A VERIFIER: AutoBackup7Pro tourne mais n'affiche aucune fenetre (le cas \"rien ne se passe\").");
                     let c = dialog::choose("AutoBackup7Pro ne s'affiche pas", &format!(
-                        "AutoBackup7Pro est démarré mais n'affiche aucune fenêtre.\n\n» Regardez la barre des tâches : une invite Windows ou AutoBackup peut y clignoter.\n» Sinon, il est bloqué. Solution éprouvée : fermez MigHelper, DÉCONNECTEZ toutes les sessions, ouvrez la session « {COMPTE_ADMIN} », lancez MigHelper depuis le disque et utilisez « [ a ] sauvegarde complète ».\n\nAttendre encore : MigHelper surveille l'apparition de la fenêtre pendant 60 s."),
+                        "AutoBackup7Pro est démarré mais n'affiche aucune fenêtre.\n\n» Regardez la barre des tâches : une invite Windows ou AutoBackup peut y clignoter.\n» Sinon, il est bloqué. Solution éprouvée : fermez MigHelper, DÉCONNECTEZ toutes les sessions, ouvrez la session « {COMPTE_ADMIN} », lancez MigHelper depuis le disque et utilisez « [ a ] Lancer AutoBackup7Pro ».\n\nAttendre encore : MigHelper surveille l'apparition de la fenêtre pendant 60 s."),
                         Kind::Warn, &["Attendre encore", "Compte dsi", "Continuer"], 2);
                     match c {
                         0 => {

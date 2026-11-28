@@ -41,7 +41,7 @@ const LOG_W: i32 = 96;
 const BAR_ROW: i32 = 34;
 const BTN_FOLDER: &str = "[ o ] ouvrir le dossier";
 const BTN_QUIT: &str = "[ q ] quitter";
-const BTN_FULL: &str = "[ a ] sauvegarde complète";
+const BTN_FULL: &str = "[ a ] Lancer AutoBackup7Pro";
 const FULL_COL: i32 = 28;
 const UPDATE_COL: i32 = 57;
 
@@ -202,7 +202,7 @@ fn draw(a: &App, c: &Canvas) {
         else { c.text(2, STATUS_ROW, &format!("» terminé : {e} erreur(s) — voir le journal ci-dessous"), theme::AMBER); }
     } else {
         c.text(2, STATUS_ROW, "»", theme::ACCENT);
-        c.text(4, STATUS_ROW, "1 = sauvegarder cette session · 2 = restaurer · a = sauvegarde complète AutoBackup7Pro", theme::DIM);
+        c.text(4, STATUS_ROW, "1 = sauvegarder cette session · 2 = restaurer · a = lancer AutoBackup7Pro", theme::DIM);
     }
 
     // Journal

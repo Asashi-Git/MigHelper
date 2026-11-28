@@ -12,7 +12,7 @@ Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   Puis choix : **Lancer AutoBackup7Pro** (sauvegarde complete + verification, voir ci-dessous)
   ou **Sauvegarder une autre session** (se DECONNECTER, ouvrir la session suivante, relancer
   MigHelper ; sur la derniere session, lancer AutoBackup7Pro).
-- **[ a ] sauvegarde complete** (barre du bas) : AutoBackup7Pro + verification seuls, sans
+- **[ a ] Lancer AutoBackup7Pro** (barre du bas) : AutoBackup7Pro + verification seuls, sans
   sauvegarde de session (ex. depuis la session `dsi` quand AutoBackup ne se lance pas ailleurs).
 - **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
   de l'exe, sinon selection manuelle), puis mots de passe / identifiants (assistes), lecteurs
