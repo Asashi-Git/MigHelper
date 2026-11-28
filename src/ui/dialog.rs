@@ -28,7 +28,7 @@ pub const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Fenetre principale (proprietaire des dialogues), 0 si aucune.
 static OWNER: AtomicIsize = AtomicIsize::new(0);
 pub fn set_owner(h: HWND) { OWNER.store(h as isize, Ordering::Relaxed); }
-fn owner() -> HWND {
+pub fn owner() -> HWND {
     let h = OWNER.load(Ordering::Relaxed) as HWND;
     if !h.is_null() && unsafe { IsWindow(h) } != 0 { h } else { null_mut() }
 }

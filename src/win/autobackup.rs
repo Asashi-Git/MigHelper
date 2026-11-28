@@ -65,16 +65,42 @@ fn racines_backup() -> Vec<PathBuf> {
 }
 
 // ------------------------------- Lancement -------------------------------
-pub enum Lancement { Lance, Annule, Echec(String) }
+pub enum Lancement {
+    /// AutoBackup tourne et affiche sa fenetre.
+    Lance,
+    /// Invite Windows (UAC) refusee.
+    Annule,
+    Echec(String),
+    /// AutoBackup tourne mais n'affiche aucune fenetre : le cas "rien ne se passe".
+    SansFenetre,
+}
 
-/// Lancement avec elevation (invite UAC). Detecte une fermeture immediate (droits, erreur).
+/// Attend qu'un des processus AutoBackup (hors `avant`) affiche une fenetre.
+/// Renvoie (fenetre vue, processus vu).
+fn attendre_fenetre(avant: &[u32], secondes: u64) -> (bool, bool) {
+    let mut vu = false;
+    for _ in 0..secondes * 2 {
+        let nouveaux: Vec<u32> = sys::pids(PROCESSUS).into_iter().filter(|p| !avant.contains(p)).collect();
+        if !nouveaux.is_empty() { vu = true; }
+        if nouveaux.iter().any(|p| sys::fenetre_visible(*p)) { return (true, true); }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    (false, vu)
+}
+
+/// Lancement avec elevation (invite UAC). Detecte une fermeture immediate (droits, erreur)
+/// et un AutoBackup qui tourne sans afficher de fenetre.
 pub fn lancer(exe: &Path) -> Lancement {
     let dir = exe.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
     let (f, d, v) = (wide(&exe.to_string_lossy()), wide(&dir), wide("runas"));
+    let avant = sys::pids(PROCESSUS);
     unsafe {
         let mut sei: SHELLEXECUTEINFOW = std::mem::zeroed();
         sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
         sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        // Fenetre de MigHelper (au premier plan) : l'invite Windows s'affiche devant au lieu de
+        // clignoter discretement dans la barre des taches.
+        sei.hwnd = dialog::owner();
         sei.lpVerb = v.as_ptr();
         sei.lpFile = f.as_ptr();
         sei.lpDirectory = d.as_ptr();
@@ -90,9 +116,11 @@ pub fn lancer(exe: &Path) -> Lancement {
         let res = if r == WAIT_OBJECT_0 {
             let mut code = 0u32;
             GetExitCodeProcess(sei.hProcess, &mut code);
-            Lancement::Echec(format!("AutoBackup7Pro s'est ferme aussitot (code de sortie {code}) : droits probablement insuffisants"))
-        } else {
+            Lancement::Echec(format!("AutoBackup7Pro s'est ferme aussitot (code de sortie {code})"))
+        } else if attendre_fenetre(&avant, 20).0 {
             Lancement::Lance
+        } else {
+            Lancement::SansFenetre
         };
         CloseHandle(sei.hProcess);
         res
@@ -106,8 +134,14 @@ pub fn lancer_dsi(exe: &Path) -> Lancement {
     let dir = exe.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
     let user = format!("{}\\{}", env("COMPUTERNAME"), COMPTE_ADMIN);
     let cmd = format!("cmd.exe /c start \"\" /d \"{}\" \"{}\"", dir, exe.display());
+    let avant = sys::pids(PROCESSUS);
     match Command::new("runas.exe").arg(format!("/user:{user}")).arg(cmd).creation_flags(CREATE_NEW_CONSOLE).status() {
-        Ok(s) if s.success() => Lancement::Lance,
+        // runas a demarre cmd ; reste la confirmation UAC du compte dsi (on laisse 90 s).
+        Ok(s) if s.success() => match attendre_fenetre(&avant, 90) {
+            (true, _) => Lancement::Lance,
+            (false, true) => Lancement::SansFenetre,
+            (false, false) => Lancement::Echec("AutoBackup7Pro n'a pas demarre (confirmation Windows refusee ou expiree ?)".into()),
+        },
         Ok(s) => Lancement::Echec(format!("runas a echoue (code {}) : mot de passe du compte {user} incorrect ?", s.code().unwrap_or(-1))),
         Err(e) => Lancement::Echec(format!("runas introuvable : {e}")),
     }
@@ -138,23 +172,83 @@ fn fermer_applis(ctx: &mut Ctx) {
     }
 }
 
+// ------------------------------- Controles avant lancement -------------------------------
+/// Autres sessions ouvertes (ex. "Changer d'utilisateur") : leurs fichiers sont verrouilles,
+/// leur profil est charge, et une instance d'AutoBackup peut y tourner.
+fn controler_sessions(ctx: &mut Ctx) {
+    let moi = env("USERNAME");
+    loop {
+        let autres: Vec<(String, bool)> = sys::sessions_ouvertes().into_iter().filter(|(n, _)| !n.eq_ignore_ascii_case(&moi)).collect();
+        if autres.is_empty() { return; }
+        let liste: Vec<String> = autres.iter().map(|(n, a)| format!("    {n}{}", if *a { "" } else { " (session laissée ouverte)" })).collect();
+        let c = dialog::choose("Autres sessions ouvertes", &format!(
+            "D'autres sessions sont ouvertes sur ce poste :\n{}\n\nLeurs fichiers ouverts ne seront pas copiés et AutoBackup7Pro peut s'y bloquer (cause probable du « rien ne se passe »).\n\nFermez-les : Gestionnaire des tâches (Ctrl+Maj+Échap) > onglet Utilisateurs > clic droit > Se déconnecter.",
+            liste.join("\n")), Kind::Warn, &["C'est fait, vérifier", "Continuer quand même"], 1);
+        if c == 1 {
+            ctx.log(&format!("AVERTISSEMENT: autres sessions laissees ouvertes : {}", autres.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
+            return;
+        }
+    }
+}
+
+/// Instance d'AutoBackup7Pro deja en cours (eventuellement dans une autre session).
+fn controler_instance(ctx: &mut Ctx) {
+    loop {
+        if sys::pids(PROCESSUS).is_empty() { return; }
+        let c = dialog::choose("AutoBackup7Pro déjà ouvert", "AutoBackup7Pro est déjà en cours d'exécution sur ce poste (peut-être dans une autre session, invisible ici).\n\nUne seconde instance risque de ne pas s'ouvrir. Fermez la première (Gestionnaire des tâches > Détails > AutoBackup7Pro.exe > Fin de tâche, ou en vous déconnectant de l'autre session).",
+            Kind::Warn, &["C'est fait, vérifier", "Continuer quand même"], 1);
+        if c == 1 { ctx.log("AVERTISSEMENT: une instance d'AutoBackup7Pro etait deja en cours."); return; }
+    }
+}
+
+/// Bureau / Documents de la session courante rediriges sur le reseau : AutoBackup, lance en
+/// administrateur, n'a pas les droits de l'utilisateur sur le partage et saute le dossier.
+fn controler_reseau(ctx: &mut Ctx) {
+    let mut lignes = Vec::new();
+    for (id, nom) in [(&sys::FOLDERID_Desktop, "Bureau"), (&sys::FOLDERID_Documents, "Documents")] {
+        if let Some(p) = sys::known_folder(id) {
+            if sys::est_reseau(&p) { lignes.push(format!("    {nom} : {}", p.display())); }
+        }
+    }
+    if lignes.is_empty() { return; }
+    ctx.log(&format!("AVERTISSEMENT: dossiers rediriges sur le reseau :\n{}", lignes.join("\n")));
+    dialog::show("Dossiers sur le réseau", &format!(
+        "Pour la session {} :\n{}\n\nCes dossiers ne sont pas sur le poste mais sur un serveur. AutoBackup7Pro, lancé avec un compte administrateur, n'a pas les droits de l'utilisateur sur ce partage : il les saute SANS le signaler (constaté sur PC-ACCUEIL et PSYCHOLOGUE).\n\nVérifiez avec le client si ces données doivent être copiées, ou copiez-les à part.",
+        env("USERNAME"), lignes.join("\n")), Kind::Warn);
+}
+
 // ------------------------------- Etape complete -------------------------------
-/// Etape de fin de sauvegarde : proposer AutoBackup7Pro, attendre, verifier.
+/// Fin de sauvegarde d'une session : lancer AutoBackup7Pro, ou sauvegarder d'abord une autre session.
 pub fn etape(ctx: &mut Ctx, root: &Path, date: &str) {
-    let Some(exe) = trouver() else {
-        ctx.log(&format!("INFO    : {DOSSIER}\\{EXE} introuvable a cote de l'application : sauvegarde complete non proposee."));
-        return;
-    };
-    if !dialog::show("Sauvegarde complète du poste", &format!(
-        "La sauvegarde MigHelper est terminée.\n\nLancer maintenant la sauvegarde complète du poste avec AutoBackup7Pro ?\n\n    {}\n\nMigHelper vérifiera ensuite que la sauvegarde est complète et lisible.", exe.display()), Kind::Ask) {
-        ctx.log("INFO    : sauvegarde complete AutoBackup7Pro non lancee (choix du technicien).");
+    let c = dialog::choose("Session sauvegardée", &format!(
+        "La sauvegarde MigHelper de la session « {} » est terminée.\n\nQue faire maintenant ?\n\n» Lancer AutoBackup7Pro : sauvegarde complète du poste (toutes les sessions), puis vérification.\n» Sauvegarder une autre session : un autre utilisateur de ce poste doit d'abord passer par MigHelper.",
+        env("USERNAME")), Kind::Ask, &["Lancer AutoBackup7Pro", "Sauvegarder une autre session"], 1);
+    if c == 1 {
+        ctx.log("INFO    : une autre session doit etre sauvegardee avant AutoBackup7Pro.");
+        dialog::show("Sauvegarder une autre session", "Pour sauvegarder la session suivante :\n\n 1) Fermez MigHelper.\n 2) Déconnectez-vous : Démarrer > icône de l'utilisateur > « Se déconnecter ».\n    N'utilisez PAS « Changer d'utilisateur » : la session resterait ouverte (fichiers verrouillés, profil chargé) et perturberait AutoBackup7Pro.\n 3) Ouvrez la session suivante, relancez MigHelper depuis le disque de migration et choisissez « 1. SAUVEGARDER ».\n 4) Sur la DERNIÈRE session, choisissez « Lancer AutoBackup7Pro ».", Kind::Info);
         return;
     }
+    sauvegarde_complete(ctx, Some(root), date);
+}
+
+/// Sauvegarde complete avec AutoBackup7Pro puis verification. Renvoie le dossier de sauvegarde verifie.
+/// Utilisable seule (bouton "a" de l'interface), par exemple depuis la session dsi.
+pub fn sauvegarde_complete(ctx: &mut Ctx, root: Option<&Path>, date: &str) -> Option<PathBuf> {
+    let Some(exe) = trouver() else {
+        ctx.err(&format!("{DOSSIER}\\{EXE} introuvable a cote de l'application"));
+        dialog::show("AutoBackup7Pro introuvable", &format!("AutoBackup7Pro n'a pas été trouvé à côté de MigHelper :\n\n    {}\n\nMigHelper doit être lancé depuis le disque de migration.",
+            exe_dir().map(|d| d.join(DOSSIER).join(EXE).display().to_string()).unwrap_or_default()), Kind::Error);
+        return None;
+    };
+    controler_instance(ctx);
+    controler_sessions(ctx);
+    controler_reseau(ctx);
     fermer_applis(ctx);
 
     let depuis = SystemTime::now() - Duration::from_secs(120);
     let mut dsi = false;
     let mut lancer_maintenant = true;
+    let mut dossier: Option<PathBuf> = None;
     loop {
         if lancer_maintenant {
             let suffixe = if dsi { format!(" (compte {COMPTE_ADMIN})") } else { String::new() };
@@ -166,6 +260,20 @@ pub fn etape(ctx: &mut Ctx, root: &Path, date: &str) {
             match if dsi { lancer_dsi(&exe) } else { lancer(&exe) } {
                 Lancement::Lance => ctx.ok("AutoBackup7Pro lance"),
                 Lancement::Annule => ctx.log("AVERTISSEMENT: lancement d'AutoBackup7Pro annule (invite Windows refusee)."),
+                Lancement::SansFenetre => {
+                    ctx.log("A VERIFIER: AutoBackup7Pro tourne mais n'affiche aucune fenetre (le cas \"rien ne se passe\").");
+                    let c = dialog::choose("AutoBackup7Pro ne s'affiche pas", &format!(
+                        "AutoBackup7Pro est démarré mais n'affiche aucune fenêtre.\n\n» Regardez la barre des tâches : une invite Windows ou AutoBackup peut y clignoter.\n» Sinon, il est bloqué. Solution éprouvée : fermez MigHelper, DÉCONNECTEZ toutes les sessions, ouvrez la session « {COMPTE_ADMIN} », lancez MigHelper depuis le disque et utilisez « [ a ] sauvegarde complète ».\n\nAttendre encore : MigHelper surveille l'apparition de la fenêtre pendant 60 s."),
+                        Kind::Warn, &["Attendre encore", "Compte dsi", "Continuer"], 2);
+                    match c {
+                        0 => {
+                            if attendre_fenetre(&[], 60).0 { ctx.ok("fenetre d'AutoBackup7Pro apparue"); }
+                            else { ctx.log("A VERIFIER: toujours aucune fenetre d'AutoBackup7Pro."); }
+                        }
+                        1 => { dsi = true; continue; }
+                        _ => {}
+                    }
+                }
                 Lancement::Echec(e) => {
                     ctx.log(&format!("A VERIFIER: AutoBackup7Pro ne s'est pas lance : {e}"));
                     if !dsi && dialog::show("AutoBackup7Pro ne s'est pas lancé", &format!(
@@ -187,7 +295,7 @@ pub fn etape(ctx: &mut Ctx, root: &Path, date: &str) {
             3 => {
                 if dialog::show("Passer la vérification", "La sauvegarde complète ne sera PAS vérifiée.\n\nNe migrez pas ce poste sans avoir contrôlé vous-même la sauvegarde AutoBackup7Pro.\n\nPasser quand même ?", Kind::Ask) {
                     ctx.log("AVERTISSEMENT: verification de la sauvegarde complete PASSEE par le technicien.");
-                    return;
+                    return dossier;
                 }
                 continue;
             }
@@ -201,23 +309,31 @@ pub fn etape(ctx: &mut Ctx, root: &Path, date: &str) {
         ctx.log("Verification de la sauvegarde complete...");
         let v = verifier(ctx, depuis);
         for l in &v.lignes { ctx.log(&format!("  {l}")); }
-        let fichier = root.join(format!("_verification_sauvegarde_complete_{date}.txt"));
+        // Rapport de verification : a cote de la sauvegarde AutoBackup (il la suit sur le disque)
+        // et dans le dossier MigHelper de la session.
         let mut txt = vec![format!("=== Verification de la sauvegarde AutoBackup7Pro - {} ===", sys::now()), format!("Verdict : {}", v.niveau.libelle()), String::new()];
         txt.extend(v.lignes.iter().cloned());
-        let _ = write_txt(&fichier, &txt.join("\n"));
+        let nom = format!("_verification_mighelper_{date}.txt");
+        let mut ecrits: Vec<PathBuf> = Vec::new();
+        for d in [v.dossier.clone(), root.map(Path::to_path_buf)].into_iter().flatten() {
+            let f = d.join(&nom);
+            if write_txt(&f, &txt.join("\n")).is_ok() { ecrits.push(f); }
+        }
+        let fichier = ecrits.first().cloned().unwrap_or_else(|| PathBuf::from(&nom));
+        if v.dossier.is_some() { dossier = v.dossier.clone(); }
 
         match v.niveau {
             Niveau::Ok => {
                 ctx.ok("SAUVEGARDE COMPLETE VERIFIEE");
                 dialog::show("Sauvegarde complète vérifiée", &format!("La sauvegarde AutoBackup7Pro est complète et lisible.\n\n{}", v.resume(&["[ok]"], &fichier)), Kind::Success);
-                return;
+                return dossier;
             }
             Niveau::Attention => {
                 ctx.log("AVERTISSEMENT: sauvegarde complete a verifier (voir ci-dessus).");
                 let c = dialog::choose("Sauvegarde complète : à vérifier", &format!("La sauvegarde est exploitable mais présente des points d'attention :\n\n{}", v.resume(&["[!]"], &fichier)),
                     Kind::Warn, &["Continuer", "Relancer AutoBackup7Pro"], 0);
                 if c == 1 { lancer_maintenant = true; continue; }
-                return;
+                return dossier;
             }
             Niveau::Echec => {
                 ctx.err("SAUVEGARDE COMPLETE INCOMPLETE OU CORROMPUE - NE PAS MIGRER CE POSTE");
@@ -229,7 +345,7 @@ pub fn etape(ctx: &mut Ctx, root: &Path, date: &str) {
                     _ => {
                         if dialog::show("Ignorer l'échec", "Vous confirmez avoir contrôlé vous-même la sauvegarde et accepter le risque de perte de données ?", Kind::Ask) {
                             ctx.log("AVERTISSEMENT: echec de verification IGNORE par le technicien.");
-                            return;
+                            return dossier;
                         }
                         continue;
                     }
@@ -248,7 +364,12 @@ impl Niveau {
     }
 }
 
-pub struct Verdict { pub niveau: Niveau, pub lignes: Vec<String> }
+pub struct Verdict {
+    pub niveau: Niveau,
+    pub lignes: Vec<String>,
+    /// Dossier de sauvegarde verifie (BACKUP\<date>\<POSTE>).
+    pub dossier: Option<PathBuf>,
+}
 
 impl Verdict {
     /// Resume pour un dialogue : emplacement de la sauvegarde, lignes portant l'un des marqueurs,
@@ -383,7 +504,12 @@ fn controler(v: &mut V, r: &Rapport, user: &str, libelle: &str, inv: Option<&Inv
     let src_liste = if comparer { source.as_ref().and_then(|s| lister(s, true)) } else { None };
     match inv {
         None => {
-            // Cas terrain : AutoBackup a saute ce dossier sans le signaler.
+            // Cas terrain : AutoBackup a saute ce dossier sans le signaler. Cause constatee :
+            // dossier redirige sur un partage reseau, inaccessible au compte administrateur.
+            if let Some(s) = source.as_deref().filter(|s| comparer && sys::est_reseau(s)) {
+                v.echec(format!("{qui} : NON SAUVEGARDE - dossier sur le reseau ({}) : AutoBackup, lance en administrateur, n'y a pas acces", s.display()));
+                return;
+            }
             match &src_liste {
                 Some((l, _)) if l.is_empty() => v.attention(format!("{qui} : absent du rapport d'AutoBackup (dossier vide sur le poste)")),
                 Some((l, o)) => v.echec(format!("{qui} : NON SAUVEGARDE par AutoBackup alors que le poste contient {} fichier(s) ({})", l.len(), taille_txt(*o))),
@@ -448,7 +574,7 @@ pub fn verifier(ctx: &mut Ctx, depuis: SystemTime) -> Verdict {
         if racines.is_empty() { v.info("Dossier BACKUP introuvable a cote de l'application.".into()); }
         for r in &racines { v.info(format!("Cherche dans : {}", r.display())); }
         if let Some(a) = ancienne { v.info(format!("Derniere sauvegarde trouvee (plus ancienne) : {}", a.display())); }
-        return Verdict { niveau: v.niveau, lignes: v.lignes };
+        return Verdict { niveau: v.niveau, lignes: v.lignes, dossier: None };
     };
     verifier_dossier(ctx, &pc, &rapport_html, v)
 }
@@ -465,7 +591,7 @@ pub fn verifier_chemin(ctx: &mut Ctx, pc: &Path) -> Verdict {
     let mut v = V { niveau: Niveau::Ok, lignes: Vec::new() };
     match rapport_dans(pc) {
         Some(r) => verifier_dossier(ctx, pc, &r, v),
-        None => { v.echec(format!("Aucun rapport AutoBackup (Rapport_*.htm) dans {}", pc.display())); Verdict { niveau: v.niveau, lignes: v.lignes } }
+        None => { v.echec(format!("Aucun rapport AutoBackup (Rapport_*.htm) dans {}", pc.display())); Verdict { niveau: v.niveau, lignes: v.lignes, dossier: None } }
     }
 }
 
@@ -475,7 +601,7 @@ fn verifier_dossier(ctx: &mut Ctx, pc: &Path, rapport_html: &Path, mut v: V) -> 
 
     let html = match std::fs::read(rapport_html) { Ok(b) => String::from_utf8_lossy(&b).into_owned(), Err(e) => {
         v.echec(format!("Rapport d'AutoBackup illisible : {e}"));
-        return Verdict { niveau: v.niveau, lignes: v.lignes };
+        return Verdict { niveau: v.niveau, lignes: v.lignes, dossier: None };
     } };
     let r = ab::analyser(&html);
     if r.annule { v.echec("Sauvegarde ANNULEE dans AutoBackup7Pro".into()); }
@@ -516,7 +642,7 @@ fn verifier_dossier(ctx: &mut Ctx, pc: &Path, rapport_html: &Path, mut v: V) -> 
         let reseau = r.erreurs.iter().filter(|e| e.texte.to_lowercase().contains("acc\u{e8}s refus") || e.texte.to_lowercase().contains("acces refus")).count();
         v.info(format!("{autres} erreur(s) de copie au total dans le rapport{}", if reseau > 0 { format!(" dont {reseau} acces refuse(s) (partages reseau)") } else { String::new() }));
     }
-    Verdict { niveau: v.niveau, lignes: v.lignes }
+    Verdict { niveau: v.niveau, lignes: v.lignes, dossier: Some(pc.to_path_buf()) }
 }
 
 #[cfg(test)]
