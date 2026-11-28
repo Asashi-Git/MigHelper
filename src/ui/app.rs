@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::dialog::{self, Kind, WM_MOUSELEAVE};
 use super::grid::{self, Canvas, Fonts};
 use super::{dark_frame, hinstance, mouse_xy, theme, BANNER};
-use crate::win::{backup, restore, sys, update, Ctx, Msg};
+use crate::win::{autobackup, backup, restore, sys, update, Ctx, Msg};
 use mighelper_core::version::Release;
 
 const CLASS: &str = "MigHelperMain";
@@ -41,12 +41,14 @@ const LOG_W: i32 = 96;
 const BAR_ROW: i32 = 34;
 const BTN_FOLDER: &str = "[ o ] ouvrir le dossier";
 const BTN_QUIT: &str = "[ q ] quitter";
-const UPDATE_COL: i32 = 28;
+const BTN_FULL: &str = "[ a ] sauvegarde complète";
+const FULL_COL: i32 = 28;
+const UPDATE_COL: i32 = 57;
 
 type File = Arc<Mutex<VecDeque<Msg>>>;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Act { Save, Restore, Folder, Update, Quit }
+enum Act { Save, Restore, Full, Folder, Update, Quit }
 
 #[derive(PartialEq)]
 enum MajEtat { Verif, AJour, Dispo, HorsLigne, EnCours }
@@ -89,6 +91,7 @@ fn hits(a: &App) -> Vec<Hit> {
         Hit { act: Act::Save, col: CARD1_COL, row: CARD_ROW, w: CARD_W, h: CARD_H, enabled: libre },
         Hit { act: Act::Restore, col: CARD2_COL, row: CARD_ROW, w: CARD_W, h: CARD_H, enabled: libre },
         Hit { act: Act::Folder, col: 2, row: BAR_ROW, w: BTN_FOLDER.len() as i32, h: 1, enabled: a.dossier.is_some() && !a.en_cours },
+        Hit { act: Act::Full, col: FULL_COL, row: BAR_ROW, w: BTN_FULL.chars().count() as i32, h: 1, enabled: libre },
         Hit { act: Act::Quit, col: COLS - 2 - BTN_QUIT.len() as i32, row: BAR_ROW, w: BTN_QUIT.len() as i32, h: 1, enabled: true },
     ];
     if let Some(r) = &a.release {
@@ -96,7 +99,7 @@ fn hits(a: &App) -> Vec<Hit> {
     }
     v
 }
-fn btn_update(r: &Release) -> String { format!("[ u ] mettre à jour → v{}", r.version) }
+fn btn_update(r: &Release) -> String { format!("[ u ] mise à jour v{}", r.version) }
 
 fn hit_at(a: &App, x: i32, y: i32) -> Option<Act> {
     let (c, r) = a.fonts.cell_at(x, y);
@@ -199,7 +202,7 @@ fn draw(a: &App, c: &Canvas) {
         else { c.text(2, STATUS_ROW, &format!("» terminé : {e} erreur(s) — voir le journal ci-dessous"), theme::AMBER); }
     } else {
         c.text(2, STATUS_ROW, "»", theme::ACCENT);
-        c.text(4, STATUS_ROW, "appuyez sur 1 pour sauvegarder ce poste, ou sur 2 pour restaurer une sauvegarde", theme::DIM);
+        c.text(4, STATUS_ROW, "1 = sauvegarder cette session · 2 = restaurer · a = sauvegarde complète AutoBackup7Pro", theme::DIM);
     }
 
     // Journal
@@ -234,8 +237,10 @@ fn draw(a: &App, c: &Canvas) {
     draw_button(c, a, Act::Folder, 2, BTN_FOLDER, theme::FG);
     match &a.release {
         Some(r) => draw_button(c, a, Act::Update, UPDATE_COL, &btn_update(r), theme::AMBER),
+        // (le texte d'etat de la mise a jour est tronque a la place disponible)
         None => c.text_max(UPDATE_COL, BAR_ROW, &a.maj_txt, (COLS - 4 - BTN_QUIT.len() as i32 - UPDATE_COL) as usize, theme::FAINT),
     }
+    draw_button(c, a, Act::Full, FULL_COL, BTN_FULL, theme::FG);
     draw_button(c, a, Act::Quit, COLS - 2 - BTN_QUIT.len() as i32, BTN_QUIT, theme::FG);
 }
 
@@ -248,7 +253,7 @@ fn sender(hwnd: HWND, file: File) -> Box<dyn Fn(Msg) + Send> {
     })
 }
 
-enum Mode { Sauvegarde, Restauration(PathBuf) }
+enum Mode { Sauvegarde, Restauration(PathBuf), Complete }
 
 fn start(hwnd: HWND, mode: Mode) {
     let file = with(|a| {
@@ -271,6 +276,13 @@ fn start(hwnd: HWND, mode: Mode) {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match mode {
             Mode::Sauvegarde => backup::run(&mut ctx),
             Mode::Restauration(root) => restore::run(&mut ctx, root),
+            Mode::Complete => {
+                ctx.log(&format!("=== SAUVEGARDE COMPLETE AUTOBACKUP7PRO - poste {} - session '{}' - {} ===", sys::env("COMPUTERNAME"), sys::env("USERNAME"), sys::now()));
+                ctx.step("1/1 Sauvegarde complete (AutoBackup7Pro)");
+                let d = autobackup::sauvegarde_complete(&mut ctx, None, &sys::today());
+                ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
+                ctx.done(d);
+            }
         }));
         if r.is_err() {
             ctx.erreurs += 1;
@@ -349,6 +361,7 @@ fn perform(hwnd: HWND, act: Act) {
         Act::Restore => { if let Some(root) = choisir_sauvegarde(hwnd) { start(hwnd, Mode::Restauration(root)); } }
         Act::Folder => { if let Some(Some(d)) = with(|a| a.dossier.clone()) { sys::open_folder(&d); } }
         Act::Update => lancer_maj(hwnd),
+        Act::Full => start(hwnd, Mode::Complete),
         Act::Quit => {
             let busy = with(|a| occupe(a)).unwrap_or(false);
             if !busy || dialog::show("MigHelper", "Une opération est en cours. Quitter quand même ?", Kind::Ask) {
@@ -464,6 +477,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some('2') => Some(Act::Restore),
                 Some('o') => Some(Act::Folder),
                 Some('u') => Some(Act::Update),
+                Some('a') => Some(Act::Full),
                 Some('q') => Some(Act::Quit),
                 _ => None,
             };

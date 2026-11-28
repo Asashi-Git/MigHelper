@@ -208,3 +208,67 @@ pub fn mapped_drives() -> Vec<(String, String)> {
     }
     out
 }
+
+// ------------------------------- Sessions / fenetres / reseau -------------------------------
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSEnumerateSessionsW, WTSFreeMemory, WTSQuerySessionInformationW, WTSActive, WTSDisconnected, WTSUserName, WTS_SESSION_INFOW,
+};
+
+/// Sessions utilisateur ouvertes sur le poste : (nom, active). Une session "deconnectee"
+/// (Changer d'utilisateur) reste ouverte : fichiers verrouilles, profil charge.
+pub fn sessions_ouvertes() -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut p: *mut WTS_SESSION_INFOW = null_mut();
+        let mut n = 0u32;
+        if WTSEnumerateSessionsW(null_mut(), 0, 1, &mut p, &mut n) == 0 || p.is_null() { return out; }
+        for si in std::slice::from_raw_parts(p, n as usize) {
+            if si.State != WTSActive && si.State != WTSDisconnected { continue; }
+            let mut buf: *mut u16 = null_mut();
+            let mut octets = 0u32;
+            if WTSQuerySessionInformationW(null_mut(), si.SessionId, WTSUserName, &mut buf, &mut octets) != 0 && !buf.is_null() {
+                let nom = from_wide_ptr(buf);
+                WTSFreeMemory(buf as *mut _);
+                if !nom.is_empty() && !out.iter().any(|(o, _): &(String, bool)| o.eq_ignore_ascii_case(&nom)) {
+                    out.push((nom, si.State == WTSActive));
+                }
+            }
+        }
+        WTSFreeMemory(p as *mut _);
+    }
+    out
+}
+
+/// PIDs des processus portant ce nom (sans .exe, minuscules).
+pub fn pids(nom: &str) -> Vec<u32> {
+    processes().into_iter().filter(|(_, n)| n == nom).map(|(p, _)| p).collect()
+}
+
+/// Le processus `pid` a-t-il une fenetre visible ?
+pub fn fenetre_visible(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
+    unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> windows_sys::core::BOOL {
+        let st = &mut *(lp as *mut (u32, bool));
+        let mut p = 0u32;
+        GetWindowThreadProcessId(h, &mut p);
+        if p == st.0 && IsWindowVisible(h) != 0 { st.1 = true; return 0; }
+        1
+    }
+    let mut st: (u32, bool) = (pid, false);
+    unsafe { EnumWindows(Some(cb), &mut st as *mut (u32, bool) as LPARAM); }
+    st.1
+}
+
+/// Dossier situe sur le reseau (chemin UNC ou lecteur reseau mappe) ?
+pub fn est_reseau(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    if s.starts_with("\\\\") { return true; }
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[1] == b':' {
+        const DRIVE_REMOTE: u32 = 4;
+        let racine = wide(&format!("{}:\\", &s[..1]));
+        return unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(racine.as_ptr()) } == DRIVE_REMOTE;
+    }
+    false
+}
