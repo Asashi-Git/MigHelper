@@ -1,6 +1,6 @@
 [package]
 name = "domidep"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 build = "build.rs"
 
@@ -28,6 +28,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_Graphics_Printing",
   "Win32_Graphics_Gdi",
   "Win32_Security",
+  "Win32_Networking_WinHttp",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Threading",
   "Win32_Globalization",
