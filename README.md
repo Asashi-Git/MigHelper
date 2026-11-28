@@ -9,8 +9,11 @@ Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
 - **1. SAUVEGARDER** : cree sur le Bureau un dossier de sauvegarde au nom de l'utilisateur
   (ou dans `%USERPROFILE%` si le Bureau est dans OneDrive) avec favoris (HTML), CSV des mots de passe, .crd des identifiants, lecteurs
   reseau, imprimantes, adresses mail, fichiers .rdp, et un rapport `_rapport_<date>.txt`.
-  Puis, **si le technicien le confirme**, sauvegarde complete du poste avec AutoBackup7Pro
-  (voir ci-dessous) et verification de cette sauvegarde.
+  Puis choix : **Lancer AutoBackup7Pro** (sauvegarde complete + verification, voir ci-dessous)
+  ou **Sauvegarder une autre session** (se DECONNECTER, ouvrir la session suivante, relancer
+  MigHelper ; sur la derniere session, lancer AutoBackup7Pro).
+- **[ a ] sauvegarde complete** (barre du bas) : AutoBackup7Pro + verification seuls, sans
+  sauvegarde de session (ex. depuis la session `dsi` quand AutoBackup ne se lance pas ailleurs).
 - **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
   de l'exe, sinon selection manuelle), puis mots de passe / identifiants (assistes), lecteurs
   reseau (`net use`), liste des imprimantes, portail d'entreprise si RDP, et en dernier les
@@ -19,10 +22,14 @@ Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
 ### Sauvegarde complete AutoBackup7Pro et verification
 Disque de migration attendu : `mighelper.exe`, `Fab's AutoBackup 7 Pro\AutoBackup7Pro.exe`
 et `BACKUP\` (sauvegardes d'AutoBackup : `BACKUP\<date>\<POSTE>\<utilisateur>\archive\...`).
-1. Fermeture des applications qui verrouillent des fichiers (navigateurs, Outlook, Office...).
-2. Lancement d'AutoBackup7Pro (exige les droits admin : invite UAC). Si droits insuffisants :
-   bouton **Compte dsi** (`runas /user:<POSTE>\dsi`, mot de passe saisi par le technicien dans
-   la console Windows, jamais vu par l'application), puis confirmation UAC.
+1. Controles : instance d'AutoBackup deja en cours, **autres sessions ouvertes** (a deconnecter),
+   Bureau / Documents **rediriges sur le reseau** (AutoBackup en administrateur n'y a pas acces
+   et les saute sans le dire), applications qui verrouillent des fichiers (navigateurs, Outlook, Office...).
+2. Lancement d'AutoBackup7Pro (exige les droits admin : invite UAC, rattachee a la fenetre de
+   MigHelper pour s'afficher au premier plan). Si droits insuffisants : bouton **Compte dsi**
+   (`runas /user:<POSTE>\dsi`, mot de passe saisi par le technicien dans la console Windows,
+   jamais vu par l'application), puis confirmation UAC. Si AutoBackup tourne **sans afficher de
+   fenetre** ("rien ne se passe"), MigHelper le detecte et indique la marche a suivre.
 3. Le technicien fait la sauvegarde puis clique **Poursuivre**.
 4. Verification, **independante du verdict d'AutoBackup** (son rapport indique "terminee" meme
    quand il a saute le Bureau / les Documents d'un profil) :
@@ -33,7 +40,8 @@ et `BACKUP\` (sauvegardes d'AutoBackup : `BACKUP\<date>\<POSTE>\<utilisateur>\ar
    - profils du poste absents de la sauvegarde ;
    - relecture d'un echantillon de l'archive et comparaison octet par octet avec le poste.
    Verdict **OK / A VERIFIER / ECHEC (ne pas migrer)**, avec relance possible, ecrit dans
-   `_verification_sauvegarde_complete_<date>.txt`.
+   `_verification_mighelper_<date>.txt` a cote de la sauvegarde AutoBackup (et dans le dossier
+   MigHelper de la session).
 
 Verifier une sauvegarde existante (lecture seule) :
 ```
