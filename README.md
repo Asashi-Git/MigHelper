@@ -64,6 +64,9 @@ dans des dialogues au meme style. Raccourcis : `1` sauvegarder, `2` restaurer,
   aucun GPU/OpenGL requis : fonctionne sur VM (Hyper-V/VMware sans acceleration) et en RDP.
 - `src/main.rs` : point d'entree (controle d'elevation, gestion des erreurs fatales).
 - `mighelper.manifest` (integre par `build.rs`) : controles modernes, DPI, `asInvoker`.
+- `mighelper.rc` + `assets/mighelper.ico` (integres par `build.rs` via `embed-resource`) : icone
+  "MH" en ASCII (police Fender) sur fond noir ; "MH" gras pour les petites tailles (<= 64 px).
+  Regenerer l'icone : `pwsh tools/icone.ps1 -Sortie <dossier>` puis copier `mighelper.ico` dans `assets/`.
 
 Toute erreur inattendue est affichee dans une boite de dialogue (plus de fermeture silencieuse).
 

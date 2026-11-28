@@ -39,6 +39,18 @@ pub const BANNER: [&str; 7] = [
 
 pub fn hinstance() -> HINSTANCE { unsafe { GetModuleHandleW(std::ptr::null()) } }
 
+/// Icone de l'application (ressource 1, voir mighelper.rc), a la taille demandee
+/// (`petite` = barre de titre, sinon barre des taches / Alt+Tab). Repli : icone Windows par defaut.
+pub fn icone(petite: bool) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let (cx, cy) = if petite { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) }
+                       else { (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)) };
+        let h = LoadImageW(hinstance(), 1usize as windows_sys::core::PCWSTR, IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
+        if h.is_null() { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) } else { h as HICON }
+    }
+}
+
 /// Barre de titre sombre (Windows 10 2004+ / 11) et coins arrondis (Windows 11).
 pub fn dark_frame(hwnd: HWND, round: bool) {
     unsafe {
