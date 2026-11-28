@@ -1,4 +1,4 @@
-//! MigHelper (DOMIDEP) - application de migration de poste.
+//! MigHelper - application de migration de poste.
 //! Interface Win32 native (aucun GPU/OpenGL requis : fonctionne sur VM et en RDP).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -41,7 +41,7 @@ mod gui {
     use std::sync::{Arc, Mutex};
 
     use crate::win::{backup, restore, sys, update, Ctx, Msg};
-    use domidep_core::version::Release;
+    use mighelper_core::version::Release;
 
     type File = Arc<Mutex<VecDeque<Msg>>>;
 
@@ -93,7 +93,7 @@ mod gui {
         nwg::Window::builder()
             .size((900, 640))
             .position((200, 120))
-            .title(&format!("MigHelper - Migration de poste (DOMIDEP v{})", env!("CARGO_PKG_VERSION")))
+            .title(&format!("MigHelper - Migration de poste (v{})", env!("CARGO_PKG_VERSION")))
             .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::MINIMIZE_BOX | nwg::WindowFlags::VISIBLE)
             .build(&mut ui.window)?;
 
@@ -264,7 +264,7 @@ mod gui {
         }
         // Aucune (ou aucune retenue) : selection manuelle du dossier
         let mut dlg = nwg::FileDialog::default();
-        nwg::FileDialog::builder().title("Choisissez le dossier de sauvegarde DOMIDEP-...").action(nwg::FileDialogAction::OpenDirectory)
+        nwg::FileDialog::builder().title("Choisissez le dossier de sauvegarde").action(nwg::FileDialogAction::OpenDirectory)
             .build(&mut dlg).ok()?;
         if dlg.run(Some(&ui.window)) {
             dlg.get_selected_item().ok().map(PathBuf::from).filter(|p| p.is_dir())

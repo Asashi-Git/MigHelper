@@ -18,7 +18,7 @@ pub enum Msg {
     /// Etat de la verification de mise a jour (texte affiche en bas de la fenetre).
     MajInfo(String),
     /// Une version plus recente est disponible sur GitHub.
-    MajDispo(domidep_core::version::Release),
+    MajDispo(mighelper_core::version::Release),
     /// Mise a jour installee : relancer cet exe.
     MajPrete(PathBuf),
     MajErreur(String),
@@ -61,7 +61,7 @@ pub fn write_txt(p: &Path, s: &str) -> std::io::Result<()> {
     std::fs::write(p, b)
 }
 
-pub fn read_text(p: &Path) -> Option<String> { std::fs::read(p).ok().map(|b| domidep_core::text::decode(&b)) }
+pub fn read_text(p: &Path) -> Option<String> { std::fs::read(p).ok().map(|b| mighelper_core::text::decode(&b)) }
 
 /// Parcours recursif (sans suivre les liens/jonctions), profondeur limitee.
 pub fn walk(dir: &Path, max_depth: usize, out: &mut Vec<PathBuf>, keep: &dyn Fn(&Path) -> bool) {
@@ -118,7 +118,7 @@ mod tests {
         let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let l2 = logs.clone();
         let mut ctx = Ctx::new(Box::new(move |m| if let Msg::Log(s) = m { l2.lock().unwrap().push(s) }));
-        let dir = std::env::temp_dir().join(format!("domidep_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mighelper_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         backup::exporter_favoris(&mut ctx, &dir, "2000-01-01");
         let logs = logs.lock().unwrap().clone();

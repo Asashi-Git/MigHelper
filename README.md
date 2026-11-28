@@ -1,16 +1,15 @@
-# MigHelper (DOMIDEP v2 - Rust)
+# MigHelper
 
 Outil de migration de poste : sauvegarde (pre-migration) et restauration (post-migration)
 des favoris, mots de passe (export/import assiste), identifiants Windows, lecteurs reseau,
-imprimantes (liste), messagerie (adresses), fichiers RDP. Portage complet du script
-PowerShell `DOMIDEP-Sauvegarde-Session` (v8) en application Windows native.
+imprimantes (liste), messagerie (adresses), fichiers RDP. Application Windows native.
 
 ## Utilisation
 Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (double-clic).
-- **1. SAUVEGARDER** : cree `Bureau\DOMIDEP-<utilisateur>` (ou `%USERPROFILE%` si le Bureau est
-  dans OneDrive) avec favoris (HTML), CSV des mots de passe, .crd des identifiants, lecteurs
+- **1. SAUVEGARDER** : cree sur le Bureau un dossier de sauvegarde au nom de l'utilisateur
+  (ou dans `%USERPROFILE%` si le Bureau est dans OneDrive) avec favoris (HTML), CSV des mots de passe, .crd des identifiants, lecteurs
   reseau, imprimantes, adresses mail, fichiers .rdp, et un rapport `_rapport_<date>.txt`.
-- **2. RESTAURER** : retrouve le dossier `DOMIDEP-*` (Bureau, profil, Telechargements ou dossier
+- **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
   de l'exe, sinon selection manuelle), puis mots de passe / identifiants (assistes), lecteurs
   reseau (`net use`), liste des imprimantes, portail d'entreprise si RDP, et en dernier les
   favoris fusionnes ecrits dans chaque profil Chromium (+ import assiste Firefox).
@@ -19,7 +18,7 @@ Les etapes manuelles (exports/imports dans les navigateurs, Gestionnaire d'ident
 s'affichent dans des boites de dialogue ; le journal defile dans la fenetre principale.
 
 ## Architecture
-- `src/lib.rs` (crate `domidep_core`) : coeur metier portable, teste partout.
+- `src/lib.rs` (crate `mighelper_core`) : coeur metier portable, teste partout.
   `md5min`, `mozlz4`, `chromium` (Bookmarks + checksum, lecture), `netscape` (HTML),
   `rdp`, `firefox` (places.sqlite / jsonlz4 -> arbre), `text` (BOM, mails, CSV, jokers).
 - `src/win/` : couche Windows. `sys` (Win32 : dossiers connus, processus, imprimantes,

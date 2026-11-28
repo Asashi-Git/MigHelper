@@ -7,7 +7,7 @@ use winreg::RegKey;
 
 use super::sys::env;
 use super::{read_text, walk};
-use domidep_core::text::{extract_emails, thunderbird_emails, wildcard};
+use mighelper_core::text::{extract_emails, thunderbird_emails, wildcard};
 
 pub struct Resultat {
     pub prog_id: String,
