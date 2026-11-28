@@ -1,0 +1,10 @@
+//! DOMIDEP - coeur metier (portable, sans dependance a Windows).
+//! Ces modules reprennent la logique eprouvee du script PowerShell :
+//! decompression mozLz4 (favoris Firefox), fichier Bookmarks Chromium + checksum,
+//! HTML Netscape (favoris), et parsing des fichiers .rdp.
+pub mod model;
+pub mod md5min;
+pub mod mozlz4;
+pub mod chromium;
+pub mod netscape;
+pub mod rdp;

@@ -1,0 +1,10 @@
+[package]
+name = "domidep"
+version = "2.0.0"
+edition = "2021"
+
+[lib]
+name = "domidep_core"
+path = "src/lib.rs"
+
+[dependencies]
