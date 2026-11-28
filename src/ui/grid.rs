@@ -26,7 +26,7 @@ impl Fonts {
         let h = -((11 * dpi as i32 + 36) / 72); // 11 pt
         let mk = |weight: u32| unsafe {
             CreateFontW(h, 0, 0, 0, weight as i32, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_DEFAULT_PRECIS as u32,
-                CLIP_DEFAULT_PRECIS as u32, CLEARTYPE_QUALITY as u32, (FIXED_PITCH | FF_MODERN) as u32, wide("Consolas").as_ptr())
+                CLIP_DEFAULT_PRECIS as u32, ANTIALIASED_QUALITY as u32, (FIXED_PITCH | FF_MODERN) as u32, wide("Consolas").as_ptr())
         };
         let normal = mk(FW_NORMAL);
         let bold = mk(FW_BOLD);
@@ -118,8 +118,11 @@ impl<'a> Canvas<'a> {
         self.text(col, row + h - 1, &format!("└{mid}┘"), color);
     }
 
-    pub fn hline(&self, col: i32, row: i32, w: i32, color: COLORREF) {
-        if w > 0 { self.text(col, row, &"─".repeat(w as usize), color); }
+    /// Texte pose sur un cadre : efface la bordure sous le texte (fond `bg`), avec une marge d'une cellule.
+    pub fn label(&self, col: i32, row: i32, s: &str, color: COLORREF, bg: COLORREF, bold: bool) {
+        let n = s.chars().count() as i32;
+        self.fill(col - 1, row, n + 2, 1, bg);
+        self.run(col, row, s, color, bold);
     }
 }
 

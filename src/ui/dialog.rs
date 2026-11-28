@@ -96,9 +96,10 @@ fn draw(d: &Dlg, c: &Canvas) {
         Kind::Ask => ("[?]", theme::ACCENT),
     };
     c.frame(0, 0, COLS, d.rows, theme::LINE);
-    c.text(2, 0, " ", theme::FG);
+    let titre = grid::truncate(&d.title, (COLS - 12) as usize);
+    c.fill(2, 0, titre.chars().count() as i32 + 7, 1, theme::BG);
     c.bold(3, 0, icon, col);
-    c.bold(7, 0, &grid::truncate(&format!("{} ", d.title), (COLS - 10) as usize), theme::BRIGHT);
+    c.bold(7, 0, &titre, theme::BRIGHT);
     for (i, l) in d.lines.iter().enumerate() {
         c.text(3, 2 + i as i32, l, theme::FG);
     }
@@ -109,7 +110,8 @@ fn draw(d: &Dlg, c: &Canvas) {
         if active { c.bold(b.2, d.btn_row, &label, theme::ACCENT); } else { c.text(b.2, d.btn_row, &label, theme::DIM); }
     }
     let hint = if d.kind == Kind::Ask { " entree = valider · o / n · echap = non " } else { " entree = ok " };
-    c.text(COLS - 2 - hint.chars().count() as i32, d.rows - 1, hint, theme::FAINT);
+    let hint = hint.trim();
+    c.label(COLS - 3 - hint.chars().count() as i32, d.rows - 1, hint, theme::DIM, theme::BG, false);
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
