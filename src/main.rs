@@ -22,6 +22,14 @@ fn main() {
         sys::fatal("MigHelper - erreur", &msg);
     }));
 
+    // Mode ligne de commande : verifier une sauvegarde AutoBackup existante (lecture seule).
+    //   mighelper.exe --verifier-sauvegarde "F:\BACKUP\2026-11-26\POSTE" [--sortie resultat.txt]
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--verifier-sauvegarde") {
+        verifier_en_ligne(&args, i);
+        return;
+    }
+
     if sys::is_admin()
         && !sys::ask("Mode administrateur", "L'application est lancée en mode ÉLEVÉ (administrateur).\n\nElle doit tourner dans la session de l'utilisateur, SANS « Exécuter en tant qu'administrateur », sinon les favoris, lecteurs réseau et identifiants ne seront pas ceux de l'utilisateur.\n\nContinuer quand même ?")
     {
@@ -30,5 +38,29 @@ fn main() {
 
     if let Err(e) = ui::app::run() {
         sys::fatal("MigHelper - erreur", &format!("Impossible de démarrer l'interface :\n{e}"));
+    }
+}
+
+/// Verification d'une sauvegarde AutoBackup : resultat dans `--sortie` (fichier texte) ou dans un dialogue.
+#[cfg(windows)]
+fn verifier_en_ligne(args: &[String], i: usize) {
+    use win::{autobackup, Ctx, Msg};
+    let Some(pc) = args.get(i + 1).map(std::path::PathBuf::from) else {
+        ui::dialog::show("MigHelper", "Usage : mighelper.exe --verifier-sauvegarde \"<BACKUP\\date\\POSTE>\" [--sortie fichier.txt]", ui::dialog::Kind::Info);
+        return;
+    };
+    let sortie = args.iter().position(|a| a == "--sortie").and_then(|j| args.get(j + 1)).map(std::path::PathBuf::from);
+    let journal = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let j2 = journal.clone();
+    let mut ctx = Ctx::new(Box::new(move |m| if let Msg::Log(s) = m { if let Ok(mut j) = j2.lock() { j.push(s); } }));
+    let v = autobackup::verifier_chemin(&mut ctx, &pc);
+    let niveau = match v.niveau { autobackup::Niveau::Ok => "OK", autobackup::Niveau::Attention => "A VERIFIER", autobackup::Niveau::Echec => "ECHEC" };
+    let texte = format!("Verdict : {niveau}\n\n{}", v.lignes.join("\n"));
+    match sortie {
+        Some(f) => { let _ = std::fs::write(f, texte.as_bytes()); }
+        None => {
+            let kind = match v.niveau { autobackup::Niveau::Ok => ui::dialog::Kind::Success, autobackup::Niveau::Attention => ui::dialog::Kind::Warn, autobackup::Niveau::Echec => ui::dialog::Kind::Error };
+            ui::dialog::show("Vérification de la sauvegarde", &texte, kind);
+        }
     }
 }

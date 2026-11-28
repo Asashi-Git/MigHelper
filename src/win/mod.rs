@@ -1,5 +1,6 @@
 //! Couche Windows : moteur de sauvegarde / restauration (equivalent du script PowerShell v8).
 
+pub mod autobackup;
 pub mod backup;
 pub mod browsers;
 pub mod mail;

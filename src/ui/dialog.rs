@@ -17,12 +17,12 @@ use super::{dark_frame, hinstance, mouse_xy, theme};
 use crate::win::sys::wide;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Kind { Info, Warn, Ask }
+pub enum Kind { Info, Warn, Ask, Error, Success }
 
 const CLASS: &str = "MigHelperDialog";
-const COLS: i32 = 80;
-const TEXT_W: usize = 74;
-const MAX_LINES: usize = 40;
+const COLS: i32 = 84;
+const TEXT_W: usize = 78;
+const MAX_LINES: usize = 30;
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Fenetre principale (proprietaire des dialogues), 0 si aucune.
@@ -37,24 +37,27 @@ struct Dlg {
     title: String,
     lines: Vec<String>,
     kind: Kind,
-    /// (libelle, valeur renvoyee, colonne, largeur)
-    buttons: Vec<(&'static str, bool, i32, i32)>,
+    /// (libelle, colonne, largeur) ; la valeur renvoyee est l'indice du bouton.
+    buttons: Vec<(String, i32, i32)>,
+    /// Bouton renvoye par Echap / fermeture.
+    cancel: usize,
+    /// Raccourcis o / n (dialogue Oui / Non).
+    yes_no: bool,
     btn_row: i32,
     rows: i32,
     focus: usize,
     hover: Option<usize>,
     tracking: bool,
-    result: Option<bool>,
+    result: Option<usize>,
     owner: HWND,
     fonts: Fonts,
 }
 
 impl Dlg {
-    fn cancel_value(&self) -> bool { self.kind != Kind::Ask }
     fn hit(&self, x: i32, y: i32) -> Option<usize> {
         let (c, r) = self.fonts.cell_at(x, y);
         if r != self.btn_row { return None; }
-        self.buttons.iter().position(|b| c >= b.2 && c < b.2 + b.3)
+        self.buttons.iter().position(|b| c >= b.1 && c < b.1 + b.2)
     }
 }
 
@@ -80,7 +83,7 @@ fn register() {
     });
 }
 
-fn finish(hwnd: HWND, d: &mut Dlg, value: bool) {
+fn finish(hwnd: HWND, d: &mut Dlg, value: usize) {
     if d.result.is_some() { return; }
     d.result = Some(value);
     unsafe {
@@ -89,27 +92,41 @@ fn finish(hwnd: HWND, d: &mut Dlg, value: bool) {
     }
 }
 
+/// Couleur d'une ligne de texte selon son marqueur : "[x]" rouge, "[!]" orange, "[ok]" vert.
+fn line_color(l: &str) -> windows_sys::Win32::Foundation::COLORREF {
+    let t = l.trim_start();
+    if t.starts_with("[x]") { theme::RED }
+    else if t.starts_with("[!]") { theme::AMBER }
+    else if t.starts_with("[ok]") { theme::GREEN }
+    else if t.starts_with("»") { theme::ACCENT }
+    else { theme::FG }
+}
+
 fn draw(d: &Dlg, c: &Canvas) {
     let (icon, col) = match d.kind {
         Kind::Info => ("[i]", theme::ACCENT),
         Kind::Warn => ("[!]", theme::AMBER),
         Kind::Ask => ("[?]", theme::ACCENT),
+        Kind::Error => ("[x]", theme::RED),
+        Kind::Success => ("[+]", theme::GREEN),
     };
-    c.frame(0, 0, COLS, d.rows, theme::LINE);
+    c.frame(0, 0, COLS, d.rows, match d.kind { Kind::Error => theme::RED, Kind::Success => theme::GREEN, _ => theme::LINE });
     let titre = grid::truncate(&d.title, (COLS - 12) as usize);
     c.fill(2, 0, titre.chars().count() as i32 + 7, 1, theme::BG);
     c.bold(3, 0, icon, col);
     c.bold(7, 0, &titre, theme::BRIGHT);
     for (i, l) in d.lines.iter().enumerate() {
-        c.text(3, 2 + i as i32, l, theme::FG);
+        c.text(3, 2 + i as i32, l, line_color(l));
     }
     for (i, b) in d.buttons.iter().enumerate() {
         let active = d.hover == Some(i) || (d.hover.is_none() && d.focus == i);
-        if active { c.fill(b.2, d.btn_row, b.3, 1, theme::PANEL); }
+        if active { c.fill(b.1, d.btn_row, b.2, 1, theme::PANEL); }
         let label = format!("[ {} ]", b.0);
-        if active { c.bold(b.2, d.btn_row, &label, theme::ACCENT); } else { c.text(b.2, d.btn_row, &label, theme::DIM); }
+        if active { c.bold(b.1, d.btn_row, &label, theme::ACCENT); } else { c.text(b.1, d.btn_row, &label, theme::DIM); }
     }
-    let hint = if d.kind == Kind::Ask { " entree = valider · o / n · echap = non " } else { " entree = ok " };
+    let hint = if d.yes_no { " entree = valider · o / n · echap = non " }
+        else if d.buttons.len() > 1 { " fleches = choisir · entree = valider " }
+        else { " entree = ok " };
     let hint = hint.trim();
     c.label(COLS - 3 - hint.chars().count() as i32, d.rows - 1, hint, theme::DIM, theme::BG, false);
 }
@@ -155,31 +172,29 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LBUTTONUP => {
             let (x, y) = mouse_xy(lp);
-            if let Some(i) = d.hit(x, y) { let v = d.buttons[i].1; finish(hwnd, d, v); }
+            if let Some(i) = d.hit(x, y) { finish(hwnd, d, i); }
             0
         }
         WM_KEYDOWN => {
             let k = wp as u16;
-            if k == VK_RETURN { let v = d.buttons[d.focus].1; finish(hwnd, d, v); }
-            else if k == VK_ESCAPE { let v = d.cancel_value(); finish(hwnd, d, v); }
-            else if k == VK_LEFT || k == VK_RIGHT || k == VK_TAB {
-                d.focus = (d.focus + 1) % d.buttons.len();
-                d.hover = None;
-                InvalidateRect(hwnd, std::ptr::null(), 0);
-            }
+            let n = d.buttons.len();
+            if k == VK_RETURN { let v = d.focus; finish(hwnd, d, v); }
+            else if k == VK_ESCAPE { let v = d.cancel; finish(hwnd, d, v); }
+            else if k == VK_RIGHT || k == VK_TAB { d.focus = (d.focus + 1) % n; d.hover = None; InvalidateRect(hwnd, std::ptr::null(), 0); }
+            else if k == VK_LEFT { d.focus = (d.focus + n - 1) % n; d.hover = None; InvalidateRect(hwnd, std::ptr::null(), 0); }
             0
         }
         WM_CHAR => {
-            if d.kind == Kind::Ask {
+            if d.yes_no {
                 match char::from_u32(wp as u32).map(|c| c.to_ascii_lowercase()) {
-                    Some('o') | Some('y') => finish(hwnd, d, true),
-                    Some('n') => finish(hwnd, d, false),
+                    Some('o') | Some('y') => finish(hwnd, d, 0),
+                    Some('n') => finish(hwnd, d, 1),
                     _ => {}
                 }
             }
             0
         }
-        WM_CLOSE => { let v = d.cancel_value(); finish(hwnd, d, v); 0 }
+        WM_CLOSE => { let v = d.cancel; finish(hwnd, d, v); 0 }
         WM_NCDESTROY => { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0); DefWindowProcW(hwnd, msg, wp, lp) }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
@@ -187,22 +202,35 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 /// Affiche un dialogue modal. Renvoie true pour "OK"/"Oui", false pour "Non".
 pub fn show(title: &str, text: &str, kind: Kind) -> bool {
+    if kind == Kind::Ask { choose_ex(title, text, kind, &["  Oui  ", "  Non  "], 1, true) == 0 }
+    else { choose_ex(title, text, kind, &["   OK   "], 0, false); true }
+}
+
+/// Dialogue modal a boutons libres. Renvoie l'indice du bouton choisi
+/// (`cancel` pour Echap / fermeture). Le premier bouton a le focus.
+pub fn choose(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize) -> usize {
+    choose_ex(title, text, kind, labels, cancel, false)
+}
+
+fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize, yes_no: bool) -> usize {
     register();
+    let labels: Vec<&str> = if labels.is_empty() { vec!["   OK   "] } else { labels.to_vec() };
+    let cancel = cancel.min(labels.len() - 1);
     let owner = owner();
     let fonts = if owner.is_null() { Fonts::new(unsafe { GetDpiForSystem() }) } else { Fonts::for_window(owner) };
     let mut lines = grid::wrap(text.trim_end(), TEXT_W);
-    if lines.len() > MAX_LINES { lines.truncate(MAX_LINES - 1); lines.push("...".into()); }
+    if lines.len() > MAX_LINES { lines.truncate(MAX_LINES - 1); lines.push("... (suite dans le journal)".into()); }
     let n = lines.len() as i32;
     let rows = n + 6;
     let btn_row = n + 3;
-    let labels: Vec<(&'static str, bool)> = if kind == Kind::Ask { vec![("  Oui  ", true), ("  Non  ", false)] } else { vec![("   OK   ", true)] };
-    let total: i32 = labels.iter().map(|l| l.0.len() as i32 + 4).sum::<i32>() + 4 * (labels.len() as i32 - 1);
-    let mut col = (COLS - total) / 2;
+    let gap = 3;
+    let total: i32 = labels.iter().map(|l| l.chars().count() as i32 + 4).sum::<i32>() + gap * (labels.len() as i32 - 1);
+    let mut col = ((COLS - total) / 2).max(2);
     let mut buttons = Vec::new();
-    for (l, v) in labels {
-        let w = l.len() as i32 + 4;
-        buttons.push((l, v, col, w));
-        col += w + 4;
+    for l in &labels {
+        let w = l.chars().count() as i32 + 4;
+        buttons.push((l.to_string(), col, w));
+        col += w + gap;
     }
 
     let (w, h) = fonts.client_size(COLS, rows);
@@ -217,7 +245,7 @@ pub fn show(title: &str, text: &str, kind: Kind) -> bool {
     };
 
     let st = Box::into_raw(Box::new(Dlg {
-        title: title.to_string(), lines, kind, buttons, btn_row, rows, focus: 0, hover: None, tracking: false, result: None, owner, fonts,
+        title: title.to_string(), lines, kind, buttons, cancel, yes_no, btn_row, rows, focus: 0, hover: None, tracking: false, result: None, owner, fonts,
     }));
     unsafe {
         if !owner.is_null() { EnableWindow(owner, 0); }
@@ -227,7 +255,7 @@ pub fn show(title: &str, text: &str, kind: Kind) -> bool {
         if hwnd.is_null() {
             if !owner.is_null() { EnableWindow(owner, 1); }
             drop(Box::from_raw(st));
-            return kind != Kind::Ask;
+            return cancel;
         }
         dark_frame(hwnd, true);
         ShowWindow(hwnd, SW_SHOW);
@@ -240,8 +268,8 @@ pub fn show(title: &str, text: &str, kind: Kind) -> bool {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if IsWindow(hwnd) != 0 { finish(hwnd, &mut *st, kind != Kind::Ask); }
+        if IsWindow(hwnd) != 0 { finish(hwnd, &mut *st, cancel); }
         let b = Box::from_raw(st);
-        b.result.unwrap_or(kind != Kind::Ask)
+        b.result.unwrap_or(cancel)
     }
 }
