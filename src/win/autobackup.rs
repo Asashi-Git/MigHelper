@@ -384,7 +384,8 @@ fn controler(v: &mut V, r: &Rapport, user: &str, libelle: &str, inv: Option<&Inv
         Some(Inventaire::Fichiers { n, octets }) => {
             let racine = source.as_ref().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
             let echecs = if racine.is_empty() { Vec::new() } else { r.echecs_sous(user, &racine) };
-            let (graves, minimes): (Vec<_>, Vec<_>) = echecs.iter().partition(|e| !negligeable(e.chemin.as_deref().unwrap_or("")));
+            let (graves, minimes): (Vec<&ab::Erreur>, Vec<&ab::Erreur>) =
+                echecs.iter().copied().partition(|e: &&ab::Erreur| !negligeable(e.chemin.as_deref().unwrap_or("")));
             let echec_octets: u64 = echecs.iter().map(|e| e.octets).sum();
             let Some((liste, total)) = lister(&arch_dir, false) else {
                 v.echec(format!("{qui} : dossier ABSENT de la sauvegarde ({n} fichier(s) attendus)"));
@@ -524,13 +525,13 @@ mod tests {
         // carol : incomplete (5 annonces, 1 copie)
         ecrire(&pc.join("carol/archive/Desktop/c.txt"), "x");
         let lignes = [
-            "01/01/2026 10:00:00 : Création d'un cliché VSS (C:\)",
+            r#"01/01/2026 10:00:00 : Création d'un cliché VSS (C:\)"#,
             "01/01/2026 10:00:01 : Traitement de : alice",
-            "01/01/2026 10:00:01 : alice : Bureau (\"C:\Users\alice\Desktop\") : 2 Fichiers (*.*) - 10 bytes",
+            r#"01/01/2026 10:00:01 : alice : Bureau ("C:\Users\alice\Desktop") : 2 Fichiers (*.*) - 10 bytes"#,
             "01/01/2026 10:00:01 : alice : Mes documents : Pas de fichier à copier",
             "01/01/2026 10:00:02 : Traitement de : bob (Compte Microsoft associé : )",
             "01/01/2026 10:00:03 : Traitement de : carol",
-            "01/01/2026 10:00:03 : carol : Bureau (\"C:\Users\carol\Desktop\") : 5 Fichiers (*.*) - 1 KB",
+            r#"01/01/2026 10:00:03 : carol : Bureau ("C:\Users\carol\Desktop") : 5 Fichiers (*.*) - 1 KB"#,
             "01/01/2026 10:00:03 : carol : Mes documents : Pas de fichier à copier",
             "01/01/2026 10:00:04 : Traitement de : Public",
             "01/01/2026 10:05:00 : La sauvegarde est terminée!",
