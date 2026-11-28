@@ -1,4 +1,4 @@
-//! DOMIDEP - coeur metier (portable, sans dependance a Windows).
+//! MigHelper - coeur metier (portable, sans dependance a Windows).
 //! Ces modules reprennent la logique eprouvee du script PowerShell :
 //! decompression mozLz4 (favoris Firefox), fichier Bookmarks Chromium + checksum,
 //! HTML Netscape (favoris), parsing des fichiers .rdp, CSV, adresses mail.

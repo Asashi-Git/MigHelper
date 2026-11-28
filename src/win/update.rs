@@ -7,7 +7,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Networking::WinHttp::*;
 
 use super::sys::wide;
-use domidep_core::version::{self, Release};
+use mighelper_core::version::{self, Release};
 
 pub const DEPOT: &str = "Asashi-Git/MigHelper";
 pub const NOM_EXE: &str = "mighelper.exe";

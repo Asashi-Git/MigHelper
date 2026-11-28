@@ -8,14 +8,17 @@ use winreg::RegKey;
 use super::browsers::{self, Nav};
 use super::sys::{self, env};
 use super::{file_name, files_with_ext, mail, read_text, walk, write_txt, Ctx};
-use domidep_core::{chromium, firefox, mozlz4, netscape, rdp, text};
+use mighelper_core::{chromium, firefox, mozlz4, netscape, rdp, text};
 
-/// Dossier de sauvegarde : Bureau\DOMIDEP-<user> (ou profil si le Bureau est dans OneDrive).
+/// Prefixe du dossier de sauvegarde (suivi du nom d'utilisateur).
+pub const PREFIXE_DOSSIER: &str = "DOMIDEP-";
+
+/// Dossier de sauvegarde : Bureau\<prefixe><utilisateur> (ou profil si le Bureau est dans OneDrive).
 pub fn dossier_sauvegarde() -> (PathBuf, bool) {
     let desktop = sys::known_folder(&sys::FOLDERID_Desktop).unwrap_or_else(|| PathBuf::from(env("USERPROFILE")).join("Desktop"));
     let onedrive = desktop.to_string_lossy().to_lowercase().contains("onedrive");
     let parent = if onedrive { PathBuf::from(env("USERPROFILE")) } else { desktop };
-    (parent.join(format!("DOMIDEP-{}", env("USERNAME"))), onedrive)
+    (parent.join(format!("{PREFIXE_DOSSIER}{}", env("USERNAME"))), onedrive)
 }
 
 fn safe(s: &str) -> String { s.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect() }
@@ -29,7 +32,7 @@ pub fn run(ctx: &mut Ctx) {
         return;
     }
     ctx.log_file = Some(root.join(format!("_rapport_{date}.txt")));
-    ctx.log(&format!("=== DOMIDEP SAUVEGARDE - session '{}' - {} ===", env("USERNAME"), sys::now()));
+    ctx.log(&format!("=== MIGHELPER SAUVEGARDE - session '{}' - {} ===", env("USERNAME"), sys::now()));
     ctx.log(&format!("Dossier : {}", root.display()));
     if onedrive { ctx.log("Bureau OneDrive detecte : sauvegarde placee dans le profil, hors OneDrive."); }
 
@@ -149,7 +152,7 @@ fn favoris_chromium(ctx: &mut Ctx, n: &Nav, fav_dir: &Path, date: &str) {
 
 fn places_rows(db: &Path) -> Result<Vec<firefox::Row>, String> {
     // Copie temporaire (la base peut etre verrouillee), avec son journal WAL eventuel.
-    let tmp = std::env::temp_dir().join(format!("domidep_places_{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("mighelper_places_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
     let copy = tmp.join("places.sqlite");
     std::fs::copy(db, &copy).map_err(|e| e.to_string())?;

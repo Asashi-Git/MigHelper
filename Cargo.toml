@@ -1,11 +1,11 @@
 [package]
-name = "domidep"
-version = "2.2.0"
+name = "mighelper"
+version = "2.2.1"
 edition = "2021"
 build = "build.rs"
 
 [lib]
-name = "domidep_core"
+name = "mighelper_core"
 path = "src/lib.rs"
 
 [[bin]]

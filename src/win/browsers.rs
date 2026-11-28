@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::sys::{self, env};
 use super::Ctx;
-use domidep_core::{chromium, model::Node};
+use mighelper_core::{chromium, model::Node};
 
 pub struct Nav {
     pub nom: &'static str,
@@ -106,7 +106,7 @@ pub fn write_chromium_bookmarks(ctx: &mut Ctx, n: &Nav, tree: &[Node]) {
     let json = chromium::build_bookmarks(tree, &chromium_now());
     for pd in profs {
         let bm = pd.join("Bookmarks");
-        if bm.is_file() { let _ = std::fs::copy(&bm, pd.join("Bookmarks.domidep.bak")); }
+        if bm.is_file() { let _ = std::fs::copy(&bm, pd.join("Bookmarks.mighelper.bak")); }
         let _ = std::fs::remove_file(pd.join("Bookmarks.bak"));
         match std::fs::write(&bm, json.as_bytes()) {
             Ok(_) => {

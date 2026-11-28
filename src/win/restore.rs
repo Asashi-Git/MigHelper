@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use super::browsers;
 use super::sys::{self, env};
 use super::{file_name, files_with_ext, read_text, Ctx};
-use domidep_core::{model::Node, netscape, text};
+use mighelper_core::{model::Node, netscape, text};
 
 /// Portail d'entreprise ouvert quand des .rdp existent (app Intune par defaut).
 const PORTAIL: &str = "companyportal:";
 
-/// Dossiers DOMIDEP-* candidats (Bureau, profil, Telechargements, dossier de l'exe).
+/// Dossiers de sauvegarde candidats (Bureau, profil, Telechargements, dossier de l'exe).
 pub fn candidats() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(d) = sys::known_folder(&sys::FOLDERID_Desktop) { dirs.push(d); }
@@ -21,7 +21,7 @@ pub fn candidats() -> Vec<PathBuf> {
     for d in dirs {
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let p = e.path();
-            if p.is_dir() && e.file_name().to_string_lossy().to_uppercase().starts_with("DOMIDEP-") && !out.iter().any(|o| super::same_path(o, &p)) {
+            if p.is_dir() && e.file_name().to_string_lossy().to_uppercase().starts_with(super::backup::PREFIXE_DOSSIER) && !out.iter().any(|o| super::same_path(o, &p)) {
                 out.push(p);
             }
         }
@@ -37,7 +37,7 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     let pwd_dir = root.join("MotsDePasse");
     let cred_dir = root.join("Identifiants");
     let installes = browsers::installed();
-    ctx.log(&format!("=== DOMIDEP RESTAURATION - session '{}' - {} ===", env("USERNAME"), sys::now()));
+    ctx.log(&format!("=== MIGHELPER RESTAURATION - session '{}' - {} ===", env("USERNAME"), sys::now()));
     ctx.log(&format!("Source  : {}", root.display()));
     ctx.log(&format!("Cible   : navigateurs installes = {}", if installes.is_empty() { "aucun".into() } else { installes.iter().map(|n| n.nom).collect::<Vec<_>>().join(", ") }));
 
