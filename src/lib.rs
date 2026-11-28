@@ -11,3 +11,4 @@ pub mod rdp;
 pub mod firefox;
 pub mod text;
 pub mod version;
+pub mod autobackup;

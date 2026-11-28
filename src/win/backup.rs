@@ -44,7 +44,7 @@ pub fn run(ctx: &mut Ctx) {
     ctx.log(&format!("Navigateurs detectes : {}", if installes.is_empty() { "aucun".into() } else { installes.iter().map(|n| n.nom).collect::<Vec<_>>().join(", ") }));
 
     // 1. Mots de passe (export assiste)
-    ctx.step("1/8 Export des mots de passe (CSV)");
+    ctx.step("1/9 Export des mots de passe (CSV)");
     if installes.is_empty() {
         ctx.log("INFO    : aucun navigateur detecte");
     } else {
@@ -65,12 +65,12 @@ pub fn run(ctx: &mut Ctx) {
     }
 
     // 2. Fermeture des navigateurs + 3. Favoris
-    ctx.step("2/8 Favoris des navigateurs");
+    ctx.step("2/9 Favoris des navigateurs");
     browsers::close_all(ctx, "pour recuperer les favoris");
     exporter_favoris(ctx, &fav_dir, &date);
 
     // 4. Identifiants Windows
-    ctx.step("3/8 Gestionnaire d'identification");
+    ctx.step("3/9 Gestionnaire d'identification");
     let cred_dir = root.join("Identifiants");
     let _ = std::fs::create_dir_all(&cred_dir);
     let (_, liste) = sys::run("cmdkey.exe", &["/list"]);
@@ -85,15 +85,15 @@ pub fn run(ctx: &mut Ctx) {
     if crds.is_empty() { ctx.log("INFO    : aucun fichier .crd"); } else { ctx.ok(&format!("{} sauvegarde(s) .crd", crds.len())); }
 
     // 5. Lecteurs reseau
-    ctx.step("4/8 Lecteurs reseau");
+    ctx.step("4/9 Lecteurs reseau");
     lecteurs(ctx, &root, &date);
 
     // 6. Imprimantes
-    ctx.step("5/8 Imprimantes");
+    ctx.step("5/9 Imprimantes");
     imprimantes(ctx, &root, &date);
 
     // 7. Messagerie
-    ctx.step("6/8 Messagerie");
+    ctx.step("6/9 Messagerie");
     let m = mail::detecter();
     let mut ml = vec![
         "=== Messagerie - tous les clients lourds du poste ===".to_string(),
@@ -110,12 +110,20 @@ pub fn run(ctx: &mut Ctx) {
     ctx.log(&format!("Messagerie : {} client(s), {} adresse(s) -> Messagerie_{date}.txt", m.clients.len(), m.adresses.len()));
 
     // 8. RDP
-    ctx.step("7/8 Fichiers RDP");
+    ctx.step("7/9 Fichiers RDP");
     fichiers_rdp(ctx, &root, &date);
 
-    ctx.step("8/8 Fin");
-    ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
+    // La sauvegarde MigHelper est complete AVANT AutoBackup (qui copie le Bureau, donc ce dossier).
+    ctx.log("");
+    ctx.log(&format!("=== Sauvegarde MigHelper terminee : {} erreur(s) ===", ctx.erreurs));
     ctx.log("ATTENTION : ce dossier contient des donnees sensibles. A supprimer une fois la migration validee.");
+
+    // 9. Sauvegarde complete du poste (AutoBackup7Pro) + verification
+    ctx.step("8/9 Sauvegarde complete (AutoBackup7Pro)");
+    super::autobackup::etape(ctx, &root, &date);
+
+    ctx.step("9/9 Fin");
+    ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
     sys::open_folder(&root);
     ctx.done(Some(root));
 }
