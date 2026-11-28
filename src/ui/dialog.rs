@@ -73,12 +73,12 @@ fn register() {
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: hinstance(),
-            hIcon: null_mut(),
+            hIcon: super::icone(false),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             hbrBackground: null_mut(),
             lpszMenuName: std::ptr::null(),
             lpszClassName: name.as_ptr(),
-            hIconSm: null_mut(),
+            hIconSm: super::icone(true),
         };
         RegisterClassExW(&wc);
     });

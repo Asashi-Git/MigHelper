@@ -1,6 +1,6 @@
 [package]
 name = "mighelper"
-version = "2.5.1"
+version = "2.5.2"
 edition = "2021"
 build = "build.rs"
 
@@ -41,6 +41,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_Globalization",
   "Win32_System_SystemInformation",
 ] }
+
+[build-dependencies]
+embed-resource = "3"
 
 [profile.release]
 opt-level = "s"

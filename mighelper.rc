@@ -1,0 +1,3 @@
+// Ressources Windows de MigHelper : icone de l'application (id 1).
+// Icone generee par tools/icone.ps1 ("MH" en ASCII, police FIGlet Fender, sur fond noir).
+1 ICON "assets\\mighelper.ico"
