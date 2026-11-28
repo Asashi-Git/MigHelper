@@ -57,6 +57,37 @@ fn node_json(ctx: &mut Md5, next: &mut u64, node: &Node, date: &str) -> String {
     }
 }
 
+fn from_json(v: &serde_json::Value) -> Option<Node> {
+    let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+    match v.get("type").and_then(|t| t.as_str()) {
+        Some("folder") => Some(Node::Folder { name, children: children_of(v) }),
+        Some("url") => Some(Node::Url { name, url: v.get("url").and_then(|u| u.as_str()).unwrap_or("").to_string() }),
+        _ => None,
+    }
+}
+fn children_of(v: &serde_json::Value) -> Vec<Node> {
+    v.get("children").and_then(|c| c.as_array()).map(|a| a.iter().filter_map(from_json).collect()).unwrap_or_default()
+}
+
+/// Lit un fichier Bookmarks Chromium : contenu des racines bookmark_bar, other, synced
+/// (dans cet ordre), mis a plat au premier niveau (comme le script PowerShell).
+pub fn parse_bookmarks(json: &str) -> Result<Vec<Node>, String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    let roots = v.get("roots").ok_or("champ 'roots' absent")?;
+    let mut out = Vec::new();
+    for r in ["bookmark_bar", "other", "synced"] {
+        if let Some(node) = roots.get(r) { out.extend(children_of(node)); }
+    }
+    Ok(out)
+}
+
+/// Nombre de noeuds (dossiers + liens) dans la barre de favoris d'un fichier Bookmarks.
+pub fn count_bar_children(json: &str) -> usize {
+    serde_json::from_str::<serde_json::Value>(json).ok()
+        .and_then(|v| v.pointer("/roots/bookmark_bar/children").and_then(|c| c.as_array()).map(|a| a.len()))
+        .unwrap_or(0)
+}
+
 /// Construit le contenu complet d'un fichier Bookmarks Chromium (chaine JSON, UTF-8 sans BOM).
 pub fn build_bookmarks(children: &[Node], date: &str) -> String {
     let mut ctx = Md5::new();
@@ -74,8 +105,18 @@ pub fn build_bookmarks(children: &[Node], date: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::build_bookmarks;
+    use super::{build_bookmarks, parse_bookmarks, count_bar_children};
     use crate::model::Node;
+    #[test]
+    fn relecture_bookmarks() {
+        let tree = vec![
+            Node::Folder { name: "Dossier \"x\"".into(), children: vec![Node::Url { name: "A".into(), url: "https://a.fr".into() }] },
+            Node::Url { name: "B".into(), url: "http://b.local".into() },
+        ];
+        let json = build_bookmarks(&tree, "13300000000000000");
+        assert_eq!(parse_bookmarks(&json).unwrap(), tree);
+        assert_eq!(count_bar_children(&json), 2);
+    }
     #[test]
     fn checksum_conforme_chromium() {
         let children = vec![

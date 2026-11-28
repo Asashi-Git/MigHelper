@@ -1,0 +1,328 @@
+//! MODE 1 : SAUVEGARDE (pre-migration).
+
+use std::path::{Path, PathBuf};
+
+use winreg::enums::HKEY_CURRENT_USER;
+use winreg::RegKey;
+
+use super::browsers::{self, Nav};
+use super::sys::{self, env};
+use super::{file_name, files_with_ext, mail, read_text, walk, write_txt, Ctx};
+use domidep_core::{chromium, firefox, mozlz4, netscape, rdp, text};
+
+/// Dossier de sauvegarde : Bureau\DOMIDEP-<user> (ou profil si le Bureau est dans OneDrive).
+pub fn dossier_sauvegarde() -> (PathBuf, bool) {
+    let desktop = sys::known_folder(&sys::FOLDERID_Desktop).unwrap_or_else(|| PathBuf::from(env("USERPROFILE")).join("Desktop"));
+    let onedrive = desktop.to_string_lossy().to_lowercase().contains("onedrive");
+    let parent = if onedrive { PathBuf::from(env("USERPROFILE")) } else { desktop };
+    (parent.join(format!("DOMIDEP-{}", env("USERNAME"))), onedrive)
+}
+
+fn safe(s: &str) -> String { s.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect() }
+
+pub fn run(ctx: &mut Ctx) {
+    let date = sys::today();
+    let (root, onedrive) = dossier_sauvegarde();
+    if let Err(e) = std::fs::create_dir_all(&root) {
+        ctx.err(&format!("creation du dossier {} -> {e}", root.display()));
+        ctx.done(None);
+        return;
+    }
+    ctx.log_file = Some(root.join(format!("_rapport_{date}.txt")));
+    ctx.log(&format!("=== DOMIDEP SAUVEGARDE - session '{}' - {} ===", env("USERNAME"), sys::now()));
+    ctx.log(&format!("Dossier : {}", root.display()));
+    if onedrive { ctx.log("Bureau OneDrive detecte : sauvegarde placee dans le profil, hors OneDrive."); }
+
+    let fav_dir = root.join("Favoris");
+    let pwd_dir = root.join("MotsDePasse");
+    let _ = std::fs::create_dir_all(&fav_dir);
+    let _ = std::fs::create_dir_all(&pwd_dir);
+    let installes = browsers::installed();
+    ctx.log(&format!("Navigateurs detectes : {}", if installes.is_empty() { "aucun".into() } else { installes.iter().map(|n| n.nom).collect::<Vec<_>>().join(", ") }));
+
+    // 1. Mots de passe (export assiste)
+    ctx.step("1/8 Export des mots de passe (CSV)");
+    if installes.is_empty() {
+        ctx.log("INFO    : aucun navigateur detecte");
+    } else {
+        ctx.log(&format!("Enregistrez chaque export .csv dans : {}", pwd_dir.display()));
+        sys::open_folder(&pwd_dir);
+        for n in &installes {
+            if n.exe.is_none() { ctx.log(&format!("INFO    : {} installe mais executable introuvable.", n.nom)); continue; }
+            ctx.log(&format!(">> {} : ouverture de la page des mots de passe", n.nom));
+            browsers::open_passwords(n);
+            let geste = if n.chromium { "Parametres / '...' de la page > Exporter les mots de passe" } else { "Menu '...' > Exporter les identifiants" };
+            sys::info(&format!("Mots de passe - {}", n.nom), &format!(
+                "{} vient de s'ouvrir.\n\nPage des mots de passe (a coller dans la barre d'adresse si besoin) :\n    {}\n\n-> {}\n-> Enregistrez le fichier .csv dans :\n    {}\n\nCliquez OK quand c'est fait (ou s'il n'y a rien a exporter).",
+                n.nom, n.url, geste, pwd_dir.display()));
+        }
+        let csv = files_with_ext(&pwd_dir, "csv");
+        if csv.is_empty() { ctx.log("INFO    : aucun CSV de mots de passe"); }
+        else { ctx.ok(&format!("{} CSV de mots de passe : {}", csv.len(), csv.iter().map(|p| file_name(p)).collect::<Vec<_>>().join(", "))); }
+    }
+
+    // 2. Fermeture des navigateurs + 3. Favoris
+    ctx.step("2/8 Favoris des navigateurs");
+    browsers::close_all(ctx, "pour recuperer les favoris");
+    exporter_favoris(ctx, &fav_dir, &date);
+
+    // 4. Identifiants Windows
+    ctx.step("3/8 Gestionnaire d'identification");
+    let cred_dir = root.join("Identifiants");
+    let _ = std::fs::create_dir_all(&cred_dir);
+    let (_, liste) = sys::run("cmdkey.exe", &["/list"]);
+    let _ = write_txt(&cred_dir.join(format!("cmdkey_liste_{date}.txt")), &liste);
+    ctx.log(&format!("Inventaire identifiants : Identifiants\\cmdkey_liste_{date}.txt"));
+    ctx.log(&format!("Enregistrez le .crd dans : {}", cred_dir.display()));
+    sys::spawn(Path::new("control.exe"), &["/name", "Microsoft.CredentialManager"]);
+    sys::info("Identifiants Windows", &format!(
+        "Le Gestionnaire d'identification vient de s'ouvrir.\n\n-> 'Informations d'identification Windows' > 'Sauvegarder les informations d'identification'\n-> Enregistrez le fichier .crd dans :\n    {}\n   (mot de passe : celui fourni par le service informatique)\n\nCliquez OK quand c'est fait (ou s'il n'y en a pas).",
+        cred_dir.display()));
+    let crds = files_with_ext(&cred_dir, "crd");
+    if crds.is_empty() { ctx.log("INFO    : aucun fichier .crd"); } else { ctx.ok(&format!("{} sauvegarde(s) .crd", crds.len())); }
+
+    // 5. Lecteurs reseau
+    ctx.step("4/8 Lecteurs reseau");
+    lecteurs(ctx, &root, &date);
+
+    // 6. Imprimantes
+    ctx.step("5/8 Imprimantes");
+    imprimantes(ctx, &root, &date);
+
+    // 7. Messagerie
+    ctx.step("6/8 Messagerie");
+    let m = mail::detecter();
+    let mut ml = vec![
+        "=== Messagerie - tous les clients lourds du poste ===".to_string(),
+        format!("Client mail par defaut (info) : {}", if m.prog_id.is_empty() { "non defini" } else { &m.prog_id }),
+        String::new(),
+        format!("Clients detectes : {}", if m.clients.is_empty() { "aucun".into() } else { m.clients.join(", ") }),
+        String::new(),
+        "Adresses email trouvees :".into(),
+    ];
+    if m.adresses.is_empty() { ml.push("  (aucune)".into()); } else { ml.extend(m.adresses.iter().map(|a| format!("  - {a}"))); }
+    ml.extend(["".into(), "Note : extraction fiable Outlook/Thunderbird ; best effort pour les autres.".into(),
+               "Les webmails SaaS (Gmail, Outlook.com...) via navigateur ne sont pas listes.".into()]);
+    let _ = write_txt(&root.join(format!("Messagerie_{date}.txt")), &ml.join("\n"));
+    ctx.log(&format!("Messagerie : {} client(s), {} adresse(s) -> Messagerie_{date}.txt", m.clients.len(), m.adresses.len()));
+
+    // 8. RDP
+    ctx.step("7/8 Fichiers RDP");
+    fichiers_rdp(ctx, &root, &date);
+
+    ctx.step("8/8 Fin");
+    ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
+    ctx.log("ATTENTION : ce dossier contient des donnees sensibles. A supprimer une fois la migration validee.");
+    sys::open_folder(&root);
+    ctx.done(Some(root));
+}
+
+/// Exporte les favoris de tous les navigateurs installes en HTML dans `fav_dir`.
+pub fn exporter_favoris(ctx: &mut Ctx, fav_dir: &Path, date: &str) {
+    let installes = browsers::installed();
+    for n in installes.iter().filter(|n| n.chromium) { favoris_chromium(ctx, n, fav_dir, date); }
+    for n in installes.iter().filter(|n| !n.chromium) { favoris_firefox(ctx, n, fav_dir, date); }
+}
+
+fn favoris_chromium(ctx: &mut Ctx, n: &Nav, fav_dir: &Path, date: &str) {
+    let mut sources: Vec<(PathBuf, String)> = Vec::new();
+    for e in std::fs::read_dir(&n.user_data).into_iter().flatten().flatten() {
+        let bm = e.path().join("Bookmarks");
+        if bm.is_file() { sources.push((bm, e.file_name().to_string_lossy().to_string())); }
+    }
+    if n.profile_sub.is_empty() {
+        let bm = n.user_data.join("Bookmarks");
+        if bm.is_file() { sources.push((bm, "root".into())); }
+    }
+    for (bm, prof) in sources {
+        let lib = format!("Favoris {}/{} (HTML)", n.nom, prof);
+        let out = fav_dir.join(format!("{}_{}_favoris_{date}.html", n.nom, safe(&prof)));
+        match read_text(&bm).ok_or_else(|| "lecture impossible".to_string()).and_then(|s| chromium::parse_bookmarks(&s)) {
+            Ok(tree) => match std::fs::write(&out, netscape::to_html(&tree)) {
+                Ok(_) => ctx.ok(&format!("{lib} - {} favori(s)", firefox::count_urls(&tree))),
+                Err(e) => ctx.err(&format!("{lib} -> {e}")),
+            },
+            Err(e) => ctx.err(&format!("{lib} -> {e}")),
+        }
+    }
+}
+
+fn places_rows(db: &Path) -> Result<Vec<firefox::Row>, String> {
+    // Copie temporaire (la base peut etre verrouillee), avec son journal WAL eventuel.
+    let tmp = std::env::temp_dir().join(format!("domidep_places_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp);
+    let copy = tmp.join("places.sqlite");
+    std::fs::copy(db, &copy).map_err(|e| e.to_string())?;
+    let wal = db.with_file_name("places.sqlite-wal");
+    if wal.is_file() { let _ = std::fs::copy(&wal, tmp.join("places.sqlite-wal")); }
+    let res = (|| {
+        let c = rusqlite::Connection::open(&copy).map_err(|e| e.to_string())?;
+        let mut st = c.prepare("SELECT b.id,b.parent,b.type,IFNULL(b.title,''),IFNULL(p.url,''),IFNULL(b.guid,'') FROM moz_bookmarks b LEFT JOIN moz_places p ON b.fk=p.id ORDER BY b.parent,b.position")
+            .map_err(|e| e.to_string())?;
+        let rows = st.query_map([], |r| Ok(firefox::Row { id: r.get(0)?, parent: r.get(1)?, kind: r.get(2)?, title: r.get(3)?, url: r.get(4)?, guid: r.get(5)? }))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string());
+        rows
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    res
+}
+
+fn favoris_firefox(ctx: &mut Ctx, n: &Nav, fav_dir: &Path, date: &str) {
+    for e in std::fs::read_dir(&n.user_data).into_iter().flatten().flatten() {
+        let p = e.path();
+        if !p.is_dir() { continue; }
+        let name = e.file_name().to_string_lossy().to_string();
+        let html = fav_dir.join(format!("Firefox_{}_favoris_{date}.html", safe(&name)));
+        let lib = format!("Favoris Firefox/{name} (HTML)");
+        let pl = p.join("places.sqlite");
+        let mut fait = false;
+        if pl.is_file() {
+            match places_rows(&pl) {
+                Ok(rows) => {
+                    let tree = firefox::from_rows(&rows);
+                    match std::fs::write(&html, netscape::to_html(&tree)) {
+                        Ok(_) => { ctx.ok(&format!("{lib} - {} favoris (places.sqlite)", firefox::count_urls(&tree))); fait = true; }
+                        Err(e) => ctx.err(&format!("{lib} -> {e}")),
+                    }
+                }
+                Err(e) => ctx.log(&format!("INFO    : places.sqlite illisible ({e}), tentative sauvegarde...")),
+            }
+        }
+        if !fait {
+            let mut bk: Vec<PathBuf> = files_with_ext(&p.join("bookmarkbackups"), "jsonlz4");
+            bk.sort_by_key(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok());
+            if let Some(last) = bk.last() {
+                let r = std::fs::read(last).map_err(|e| e.to_string())
+                    .and_then(|b| mozlz4::decompress(&b))
+                    .and_then(|j| firefox::from_backup_json(&String::from_utf8_lossy(&j)))
+                    .and_then(|t| std::fs::write(&html, netscape::to_html(&t)).map_err(|e| e.to_string()));
+                match r {
+                    Ok(_) => { ctx.ok(&format!("{lib} (sauvegarde jsonlz4)")); fait = true; }
+                    Err(e) => ctx.err(&format!("{lib} -> {e}")),
+                }
+            }
+        }
+        if !fait && pl.is_file() {
+            let dst = fav_dir.join(format!("Firefox_{}_favoris_secours_{date}.sqlite", safe(&name)));
+            match std::fs::copy(&pl, &dst) {
+                Ok(_) => ctx.ok(&format!("Secours Firefox/{name} (HTML impossible)")),
+                Err(e) => ctx.err(&format!("Secours Firefox/{name} -> {e}")),
+            }
+        }
+    }
+}
+
+fn lecteurs(ctx: &mut Ctx, root: &Path, date: &str) {
+    let mut rows: Vec<(String, String, String)> = sys::mapped_drives().into_iter().map(|(l, r)| (l, r, "Connecte".into())).collect();
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let mut persist = Vec::new();
+    if let Ok(net) = hkcu.open_subkey("Network") {
+        for l in net.enum_keys().flatten() {
+            let rp: String = net.open_subkey(&l).and_then(|k| k.get_value("RemotePath")).unwrap_or_default();
+            persist.push((format!("{}:", l.to_uppercase()), rp));
+        }
+    }
+    for (l, r) in &persist {
+        if !rows.iter().any(|x| x.0.eq_ignore_ascii_case(l)) { rows.push((l.clone(), r.clone(), "Persistant".into())); }
+    }
+    rows.sort();
+    let (_, netuse) = sys::run("net.exe", &["use"]);
+    let mut txt = String::from("=== Lecteurs reseau ===\n");
+    for (l, r, s) in &rows { txt.push_str(&format!("{l:<4} {r:<60} {s}\n")); }
+    if rows.is_empty() { txt.push_str("AUCUN lecteur reseau mappe.\n"); }
+    txt.push_str("\n=== net use ===\n");
+    txt.push_str(&netuse);
+    let _ = write_txt(&root.join(format!("LecteursReseau_{date}.txt")), &txt);
+    if rows.is_empty() {
+        ctx.log("Lecteurs reseau : AUCUN sur ce poste.");
+    } else {
+        let csv = text::csv_write(&["LocalPath", "RemotePath", "Status"], &rows.iter().map(|(l, r, s)| vec![l.clone(), r.clone(), s.clone()]).collect::<Vec<_>>());
+        let _ = write_txt(&root.join(format!("LecteursReseau_{date}.csv")), &csv);
+        for (l, r, _) in &rows { ctx.log(&format!("  {l} -> {r}")); }
+        ctx.log(&format!("Lecteurs reseau : {} mappe(s) -> LecteursReseau_{date}.txt / .csv", rows.len()));
+    }
+}
+
+fn imprimantes(ctx: &mut Ctx, root: &Path, date: &str) {
+    let virt = |n: &str| {
+        let l = n.to_lowercase();
+        l.contains("microsoft print to pdf") || l.contains("microsoft xps") || l.contains("onenote") || l == "fax"
+    };
+    let defaut = sys::default_printer();
+    let imp: Vec<_> = sys::printers().into_iter().filter(|p| !virt(&p.name)).collect();
+    let mut txt = format!("=== Imprimantes (par defaut : {defaut}) ===\n");
+    if imp.is_empty() { txt.push_str("Aucune imprimante installee (hors imprimantes virtuelles).\n"); }
+    for p in &imp {
+        txt.push_str(&format!("{:<40} | {:<40} | port: {:<25} | partagee: {} | {}\n", p.name, p.driver, p.port,
+            if p.shared { "oui" } else { "non" }, if p.name == defaut { "PAR DEFAUT" } else { "" }));
+    }
+    let _ = write_txt(&root.join(format!("Imprimantes_{date}.txt")), &txt);
+    let rest = root.join("_restauration");
+    let _ = std::fs::create_dir_all(&rest);
+    let rows: Vec<Vec<String>> = imp.iter().map(|p| vec![
+        p.name.clone(), if p.connection { "Connection".into() } else { "Local".into() }, p.port.clone(), p.driver.clone(),
+        if p.shared { "True".into() } else { "False".into() }, if p.name == defaut { "True".into() } else { "False".into() },
+    ]).collect();
+    let _ = write_txt(&rest.join("imprimantes.csv"), &text::csv_write(&["Name", "Type", "PortName", "DriverName", "Shared", "ParDefaut"], &rows));
+    for p in &imp { ctx.log(&format!("  {} -> {}", p.name, p.driver)); }
+    ctx.log(&format!("Imprimantes : {} (par defaut : {defaut}) -> Imprimantes_{date}.txt", imp.len()));
+}
+
+fn fichiers_rdp(ctx: &mut Ctx, root: &Path, date: &str) {
+    let mut lieux: Vec<PathBuf> = [&sys::FOLDERID_Desktop, &sys::FOLDERID_PublicDesktop, &sys::FOLDERID_Documents, &sys::FOLDERID_PublicDocuments]
+        .iter().filter_map(|id| sys::known_folder(id)).collect();
+    let up = PathBuf::from(env("USERPROFILE"));
+    lieux.push(up.join("Desktop"));
+    lieux.push(up.join("Documents"));
+    for od in ["OneDrive", "OneDriveCommercial", "OneDriveConsumer"] {
+        let v = env(od);
+        if !v.is_empty() { for s in ["Desktop", "Bureau", "Documents"] { lieux.push(PathBuf::from(&v).join(s)); } }
+    }
+    if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders") {
+        if let Ok(d) = k.get_value::<String, _>("Desktop") { lieux.push(PathBuf::from(d)); }
+    }
+    let mut uniq: Vec<PathBuf> = Vec::new();
+    for l in lieux { if !uniq.iter().any(|u| super::same_path(u, &l)) { uniq.push(l); } }
+
+    let mut src: Vec<PathBuf> = Vec::new();
+    for d in &uniq {
+        if d.is_dir() {
+            let mut t = Vec::new();
+            walk(d, 6, &mut t, &|p: &Path| p.extension().map(|e| e.eq_ignore_ascii_case("rdp")).unwrap_or(false));
+            ctx.log(&format!("RDP : {:<3} dans {}", t.len(), d.display()));
+            src.extend(t);
+        }
+    }
+    let root_s = root.to_string_lossy().to_lowercase();
+    src.retain(|p| !p.to_string_lossy().to_lowercase().starts_with(&root_s));
+    src.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+    src.dedup_by_key(|p| p.to_string_lossy().to_lowercase());
+    if src.is_empty() { ctx.log("RDP : aucun fichier .rdp trouve (Bureau / Documents)."); return; }
+
+    let rdp_dir = root.join("RDP");
+    let _ = std::fs::create_dir_all(&rdp_dir);
+    let mut res = vec![format!("=== Fichiers RDP sauvegardes - {} ===", sys::now()), String::new()];
+    for f in &src {
+        let nom = file_name(f);
+        let mut dst = rdp_dir.join(&nom);
+        let mut i = 2;
+        while dst.exists() {
+            let stem = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            dst = rdp_dir.join(format!("{stem} ({i}).rdp"));
+            i += 1;
+        }
+        match std::fs::copy(f, &dst) {
+            Ok(_) => ctx.ok(&format!("RDP : {nom}")),
+            Err(e) => ctx.err(&format!("RDP : {nom} -> {e}")),
+        }
+        res.push(format!("--- {nom}   ({}) ---", f.display()));
+        if let Some(c) = read_text(f) {
+            for (k, v) in rdp::resume(&c) { res.push(format!("  {k:<22}: {v}")); }
+        }
+        res.push(String::new());
+    }
+    let _ = write_txt(&rdp_dir.join(format!("_rdp_resume_{date}.txt")), &res.join("\n"));
+    ctx.log(&format!("RDP : {} fichier(s) -> dossier RDP (originaux copies + _rdp_resume_{date}.txt)", src.len()));
+}

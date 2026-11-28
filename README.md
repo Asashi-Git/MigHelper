@@ -1,36 +1,48 @@
-# DOMIDEP (v2 - Rust)
+# MigHelper (DOMIDEP v2 - Rust)
 
 Outil de migration de poste : sauvegarde (pre-migration) et restauration (post-migration)
 des favoris, mots de passe (export/import assiste), identifiants Windows, lecteurs reseau,
-imprimantes (liste), messagerie (adresses), fichiers RDP. Application GUI native (Windows),
-mise a jour via GitHub, lancement de FabsAutoBackup en fin de parcours.
+imprimantes (liste), messagerie (adresses), fichiers RDP. Portage complet du script
+PowerShell `DOMIDEP-Sauvegarde-Session` (v8) en application Windows native.
 
-## Etat d'avancement
+## Utilisation
+Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (double-clic).
+- **1. SAUVEGARDER** : cree `Bureau\DOMIDEP-<utilisateur>` (ou `%USERPROFILE%` si le Bureau est
+  dans OneDrive) avec favoris (HTML), CSV des mots de passe, .crd des identifiants, lecteurs
+  reseau, imprimantes, adresses mail, fichiers .rdp, et un rapport `_rapport_<date>.txt`.
+- **2. RESTAURER** : retrouve le dossier `DOMIDEP-*` (Bureau, profil, Telechargements ou dossier
+  de l'exe, sinon selection manuelle), puis mots de passe / identifiants (assistes), lecteurs
+  reseau (`net use`), liste des imprimantes, portail d'entreprise si RDP, et en dernier les
+  favoris fusionnes ecrits dans chaque profil Chromium (+ import assiste Firefox).
 
-### Coeur metier portable - FAIT et TESTE (`cargo test`, 7/7)
-Aucune dependance externe. Teste dans l'environnement de dev (Linux) :
-- `src/md5min.rs`   : MD5 (fait main) - vecteurs connus OK.
-- `src/mozlz4.rs`   : decompression mozLz4 (favoris Firefox *.jsonlz4) - fixture reelle OK.
-- `src/chromium.rs` : fichier Bookmarks Chromium + checksum accepte par Chrome - valeur de reference OK.
-- `src/netscape.rs` : favoris HTML Netscape (generation + lecture) - aller-retour OK.
-- `src/rdp.rs`      : lecture des .rdp - extraction des champs OK.
+Les etapes manuelles (exports/imports dans les navigateurs, Gestionnaire d'identification)
+s'affichent dans des boites de dialogue ; le journal defile dans la fenetre principale.
 
-### A ecrire - couche Windows + GUI (compilation/tests cote Windows)
-- `src/win/` : registre (messagerie, lecteurs reseau), winsqlite3 (places.sqlite Firefox),
-  imprimantes, gestionnaire d'identification, fermeture robuste des navigateurs,
-  emplacements (profils, bureaux perso/public, OneDrive), lancement navigateurs/Fabs.
-- `src/update.rs` : verification de version sur GitHub public + bouton "Mettre a jour".
-- `src/app.rs` + `src/main.rs` : interface eframe/egui (flux complet pre/post).
+## Architecture
+- `src/lib.rs` (crate `domidep_core`) : coeur metier portable, teste partout.
+  `md5min`, `mozlz4`, `chromium` (Bookmarks + checksum, lecture), `netscape` (HTML),
+  `rdp`, `firefox` (places.sqlite / jsonlz4 -> arbre), `text` (BOM, mails, CSV, jokers).
+- `src/win/` : couche Windows. `sys` (Win32 : dossiers connus, processus, imprimantes,
+  lecteurs, dialogues), `browsers`, `mail`, `backup`, `restore`.
+- `src/main.rs` : interface **Win32 native** (native-windows-gui). Aucun GPU/OpenGL requis :
+  fonctionne sur VM (Hyper-V/VMware sans acceleration) et en RDP.
+- `mighelper.manifest` (integre par `build.rs`) : controles modernes, DPI, `asInvoker`.
 
-## Build (sur Windows)
+Toute erreur inattendue est affichee dans une boite de dialogue (plus de fermeture silencieuse).
+
+## Build (Windows, toolchain MSVC)
 ```
-cargo build --release            # cible x86_64-pc-windows-msvc par defaut sur Windows
-# binaire : target/release/domidep.exe
+cargo build --release
+# binaire : target/release/mighelper.exe
 ```
-L'exe natif ne depend pas de l'ExecutionPolicy PowerShell (plus besoin de Set-ExecutionPolicy
-ni d'Unblock-File). PowerShell n'est plus requis : toute la logique est en Rust.
+La CI (`.github/workflows/build.yml`) compile avec `+crt-static` : l'exe ne depend pas du
+runtime Visual C++ (aucune DLL a installer sur le poste cible).
 
 ## Tests
 ```
-cargo test            # coeur metier portable (tourne partout)
+cargo test   # coeur metier + tests de fumee Windows en lecture seule
 ```
+
+## A venir
+- Verification de version sur GitHub + bouton "Mettre a jour".
+- Lancement de FabsAutoBackup en fin de parcours.
