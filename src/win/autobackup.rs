@@ -179,8 +179,8 @@ pub fn etape(ctx: &mut Ctx, root: &Path, date: &str) {
         lancer_maintenant = false;
 
         let c = dialog::choose("Sauvegarde complète en cours", &format!(
-            "» Effectuez la sauvegarde complète avec AutoBackup7Pro.\n» Attendez son message « La sauvegarde est terminée ».\n» Cliquez ensuite sur « Poursuivre » : MigHelper vérifiera la sauvegarde.\n\nSi AutoBackup7Pro ne s'est pas ouvert (droits insuffisants), relancez-le avec le compte « {COMPTE_ADMIN} »."),
-            Kind::Info, &["Poursuivre", "Relancer AutoBackup7Pro", "Lancer avec le compte dsi", "Passer"], 0);
+            "» Effectuez la sauvegarde complète avec AutoBackup7Pro.\n» Attendez son message « La sauvegarde est terminée ».\n» Cliquez ensuite sur « Poursuivre » : MigHelper vérifiera la sauvegarde.\n\nRelancer   : rouvre AutoBackup7Pro.\nCompte dsi : rouvre AutoBackup7Pro avec le compte « {COMPTE_ADMIN} » (si droits insuffisants).\nPasser     : continuer SANS vérifier (déconseillé)."),
+            Kind::Info, &["Poursuivre", "Relancer", "Compte dsi", "Passer"], 0);
         match c {
             1 => { lancer_maintenant = true; continue; }
             2 => { dsi = true; lancer_maintenant = true; continue; }
@@ -209,20 +209,20 @@ pub fn etape(ctx: &mut Ctx, root: &Path, date: &str) {
         match v.niveau {
             Niveau::Ok => {
                 ctx.ok("SAUVEGARDE COMPLETE VERIFIEE");
-                dialog::show("Sauvegarde complète vérifiée", &format!("La sauvegarde AutoBackup7Pro est complète et lisible.\n\n{}", v.lignes.join("\n")), Kind::Success);
+                dialog::show("Sauvegarde complète vérifiée", &format!("La sauvegarde AutoBackup7Pro est complète et lisible.\n\n{}", v.resume(&["[ok]"], &fichier)), Kind::Success);
                 return;
             }
             Niveau::Attention => {
                 ctx.log("AVERTISSEMENT: sauvegarde complete a verifier (voir ci-dessus).");
-                let c = dialog::choose("Sauvegarde complète : à vérifier", &format!("La sauvegarde est exploitable mais présente des points d'attention :\n\n{}", v.lignes.join("\n")),
+                let c = dialog::choose("Sauvegarde complète : à vérifier", &format!("La sauvegarde est exploitable mais présente des points d'attention :\n\n{}", v.resume(&["[!]"], &fichier)),
                     Kind::Warn, &["Continuer", "Relancer AutoBackup7Pro"], 0);
                 if c == 1 { lancer_maintenant = true; continue; }
                 return;
             }
             Niveau::Echec => {
                 ctx.err("SAUVEGARDE COMPLETE INCOMPLETE OU CORROMPUE - NE PAS MIGRER CE POSTE");
-                let c = dialog::choose("NE PAS MIGRER CE POSTE", &format!("La sauvegarde AutoBackup7Pro est INCOMPLÈTE ou CORROMPUE.\nMigrer ce poste maintenant ferait PERDRE des données.\n\n{}", v.lignes.join("\n")),
-                    Kind::Error, &["Relancer AutoBackup7Pro", "Lancer avec le compte dsi", "Ignorer (déconseillé)"], 0);
+                let c = dialog::choose("NE PAS MIGRER CE POSTE", &format!("La sauvegarde AutoBackup7Pro est INCOMPLÈTE ou CORROMPUE.\nMigrer ce poste maintenant ferait PERDRE des données.\n\n{}", v.resume(&["[x]", "[!]"], &fichier)),
+                    Kind::Error, &["Relancer", "Relancer (compte dsi)", "Ignorer (déconseillé)"], 0);
                 match c {
                     0 => { lancer_maintenant = true; continue; }
                     1 => { dsi = true; lancer_maintenant = true; continue; }
@@ -249,6 +249,19 @@ impl Niveau {
 }
 
 pub struct Verdict { pub niveau: Niveau, pub lignes: Vec<String> }
+
+impl Verdict {
+    /// Resume pour un dialogue : emplacement de la sauvegarde, lignes portant l'un des marqueurs,
+    /// puis renvoi vers le fichier de detail.
+    pub fn resume(&self, marqueurs: &[&str], detail: &Path) -> String {
+        let mut out: Vec<String> = Vec::new();
+        if let Some(s) = self.lignes.iter().find(|l| l.trim_start().starts_with("Sauvegarde :")) { out.push(format!("» {}", s.trim())); out.push(String::new()); }
+        out.extend(self.lignes.iter().filter(|l| marqueurs.iter().any(|m| l.starts_with(m))).cloned());
+        out.push(String::new());
+        out.push(format!("Détail complet : {}", detail.display()));
+        out.join("\n")
+    }
+}
 
 struct V { niveau: Niveau, lignes: Vec<String> }
 impl V {
@@ -360,7 +373,7 @@ fn echantillon(v: &mut V, qui: &str, archive: &[PathBuf], arch_dir: &Path, sourc
     if !differents.is_empty() { v.echec(format!("{qui} : {} fichier(s) CORROMPU(S) (contenu different de l'original) : {}", differents.len(), differents.iter().take(5).cloned().collect::<Vec<_>>().join(", "))); }
     if illisibles.is_empty() && differents.is_empty() && relus > 0 {
         if compares > 0 { v.ok(format!("{qui} : {relus} fichier(s) relus, {compares} compare(s) octet par octet avec le poste : identiques")); }
-        else { v.info(format!("{qui} : {relus} fichier(s) relus sans erreur (comparaison avec le poste impossible depuis cette session)")); }
+        else { v.info(format!("{qui} : {relus} fichier(s) de l'archive relus sans erreur")); }
     }
 }
 

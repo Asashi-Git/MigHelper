@@ -35,7 +35,8 @@ fn owner() -> HWND {
 
 struct Dlg {
     title: String,
-    lines: Vec<String>,
+    /// Lignes affichees (apres retour a la ligne) et leur couleur (celle de la ligne d'origine).
+    lines: Vec<(String, windows_sys::Win32::Foundation::COLORREF)>,
     kind: Kind,
     /// (libelle, colonne, largeur) ; la valeur renvoyee est l'indice du bouton.
     buttons: Vec<(String, i32, i32)>,
@@ -115,8 +116,8 @@ fn draw(d: &Dlg, c: &Canvas) {
     c.fill(2, 0, titre.chars().count() as i32 + 7, 1, theme::BG);
     c.bold(3, 0, icon, col);
     c.bold(7, 0, &titre, theme::BRIGHT);
-    for (i, l) in d.lines.iter().enumerate() {
-        c.text(3, 2 + i as i32, l, line_color(l));
+    for (i, (l, col)) in d.lines.iter().enumerate() {
+        c.text(3, 2 + i as i32, l, *col);
     }
     for (i, b) in d.buttons.iter().enumerate() {
         let active = d.hover == Some(i) || (d.hover.is_none() && d.focus == i);
@@ -218,8 +219,12 @@ fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize
     let cancel = cancel.min(labels.len() - 1);
     let owner = owner();
     let fonts = if owner.is_null() { Fonts::new(unsafe { GetDpiForSystem() }) } else { Fonts::for_window(owner) };
-    let mut lines = grid::wrap(text.trim_end(), TEXT_W);
-    if lines.len() > MAX_LINES { lines.truncate(MAX_LINES - 1); lines.push("... (suite dans le journal)".into()); }
+    let mut lines: Vec<(String, windows_sys::Win32::Foundation::COLORREF)> = Vec::new();
+    for logique in text.trim_end().split('\n') {
+        let col = line_color(logique);
+        for l in grid::wrap(logique, TEXT_W) { lines.push((l, col)); }
+    }
+    if lines.len() > MAX_LINES { lines.truncate(MAX_LINES - 1); lines.push(("... (suite dans le journal)".into(), theme::DIM)); }
     let n = lines.len() as i32;
     let rows = n + 6;
     let btn_row = n + 3;
