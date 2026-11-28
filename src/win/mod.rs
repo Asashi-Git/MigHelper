@@ -5,6 +5,7 @@ pub mod browsers;
 pub mod mail;
 pub mod restore;
 pub mod sys;
+pub mod update;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,13 @@ pub enum Msg {
     Log(String),
     Step(String),
     Done { dossier: Option<PathBuf>, erreurs: usize },
+    /// Etat de la verification de mise a jour (texte affiche en bas de la fenetre).
+    MajInfo(String),
+    /// Une version plus recente est disponible sur GitHub.
+    MajDispo(domidep_core::version::Release),
+    /// Mise a jour installee : relancer cet exe.
+    MajPrete(PathBuf),
+    MajErreur(String),
 }
 
 /// Contexte d'execution : journal (interface + fichier) et compteur d'erreurs.

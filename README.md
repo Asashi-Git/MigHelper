@@ -30,19 +30,20 @@ s'affichent dans des boites de dialogue ; le journal defile dans la fenetre prin
 
 Toute erreur inattendue est affichee dans une boite de dialogue (plus de fermeture silencieuse).
 
-## Build (Windows, toolchain MSVC)
-```
-cargo build --release
-# binaire : target/release/mighelper.exe
-```
-La CI (`.github/workflows/build.yml`) compile avec `+crt-static` : l'exe ne depend pas du
-runtime Visual C++ (aucune DLL a installer sur le poste cible).
+## Build et publication : uniquement par GitHub Actions
+Pas de build local. Chaque push sur `main` lance `.github/workflows/build.yml` :
+tests, build release (`+crt-static` : aucune DLL Visual C++ requise), artefact, puis
+**publication automatique d'une Release `vX.Y.Z`** si la version de `Cargo.toml` n'en a pas encore.
 
-## Tests
-```
-cargo test   # coeur metier + tests de fumee Windows en lecture seule
-```
+**Publier une mise a jour** : augmenter `version` dans `Cargo.toml` (et `Cargo.lock`), pousser sur `main`.
+
+## Mise a jour automatique
+Au lancement, l'app interroge `api.github.com/repos/Asashi-Git/MigHelper/releases/latest`
+(WinHTTP : TLS et proxy systeme). Si la release est plus recente, un bouton **Mettre a jour**
+apparait : telechargement de `mighelper.exe`, controle (en-tete MZ + taille), remplacement de
+l'exe en place (l'ancien est renomme `.old` puis supprime au demarrage suivant), redemarrage.
+Hors ligne, l'app fonctionne normalement ("Mise a jour non verifiee").
+Le dossier de l'exe doit etre accessible en ecriture (sinon message d'erreur, app inchangee).
 
 ## A venir
-- Verification de version sur GitHub + bouton "Mettre a jour".
 - Lancement de FabsAutoBackup en fin de parcours.

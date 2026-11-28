@@ -1,33 +1,63 @@
 name: build
 
+# Chaque push sur main : tests + build. Si la version de Cargo.toml n'a pas encore de
+# release (tag vX.Y.Z), une release est publiee avec mighelper.exe : c'est elle que
+# l'application telecharge via son bouton "Mettre a jour".
+# => pour publier une mise a jour : augmenter `version` dans Cargo.toml et pousser.
+
 on:
   push:
-    branches: [ main, master ]
-    tags: [ 'v*' ]
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   windows:
     runs-on: windows-latest
-    env:
-      RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Tests (coeur metier)
+        with:
+          fetch-depth: 0
+
+      # Problem matchers rustc : les erreurs de compilation apparaissent en annotations.
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rustflags: "-C target-feature=+crt-static"
+
+      - name: Tests
         run: cargo test --release
+
       - name: Build release
         run: cargo build --release
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if (git tag -l "v$v") { "exists=true" >> $env:GITHUB_OUTPUT } else { "exists=false" >> $env:GITHUB_OUTPUT }
+          Write-Host "Version $v - tag existant : $(if (git tag -l "v$v") { 'oui' } else { 'non' })"
+
       - name: Publier l'exe en artefact
         uses: actions/upload-artifact@v4
         with:
-          name: mighelper-windows
+          name: mighelper-${{ steps.ver.outputs.version }}
           path: target/release/mighelper.exe
-      - name: Creer une Release (sur tag v*)
-        if: startsWith(github.ref, 'refs/tags/')
+
+      - name: Publier la release v${{ steps.ver.outputs.version }}
+        if: github.ref == 'refs/heads/main' && steps.ver.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: MigHelper v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          make_latest: true
           files: target/release/mighelper.exe

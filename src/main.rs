@@ -40,10 +40,15 @@ mod gui {
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
 
-    use crate::win::{backup, restore, sys, Ctx, Msg};
+    use crate::win::{backup, restore, sys, update, Ctx, Msg};
+    use domidep_core::version::Release;
+
+    type File = Arc<Mutex<VecDeque<Msg>>>;
 
     #[derive(Default)]
     struct Ui {
+        maj: nwg::Label,
+        btn_maj: nwg::Button,
         window: nwg::Window,
         titre: nwg::Label,
         sous_titre: nwg::Label,
@@ -62,6 +67,18 @@ mod gui {
     struct Etat {
         en_cours: bool,
         dossier: Option<PathBuf>,
+        release: Option<Release>,
+        maj_en_cours: bool,
+    }
+
+    /// Canal moteur -> interface : file de messages + reveil de la boucle d'evenements.
+    fn envoyeur(ui: &Ui, file: &File) -> Box<dyn Fn(Msg) + Send> {
+        let sender = ui.notice.sender();
+        let q = file.clone();
+        Box::new(move |m: Msg| {
+            if let Ok(mut f) = q.lock() { f.push_back(m); }
+            sender.notice();
+        })
     }
 
     pub fn run() -> Result<(), nwg::NwgError> {
@@ -102,6 +119,11 @@ mod gui {
 
         nwg::Button::builder().parent(&ui.window).position((20, 582)).size((220, 36)).enabled(false)
             .text("Ouvrir le dossier").build(&mut ui.btn_dossier)?;
+        nwg::Label::builder().parent(&ui.window).position((255, 590)).size((330, 22))
+            .text("Recherche de mise a jour...").build(&mut ui.maj)?;
+        nwg::Button::builder().parent(&ui.window).position((595, 582)).size((150, 36)).font(Some(&ui.font_btn))
+            .text("Mettre a jour").build(&mut ui.btn_maj)?;
+        ui.btn_maj.set_visible(false);
         nwg::Button::builder().parent(&ui.window).position((760, 582)).size((120, 36))
             .text("Quitter").build(&mut ui.btn_quitter)?;
 
@@ -111,8 +133,19 @@ mod gui {
         if let Some(h) = ui.window.handle.hwnd() { sys::set_owner(h as isize); }
 
         let ui = Rc::new(ui);
-        let etat = Rc::new(RefCell::new(Etat { en_cours: false, dossier: None }));
-        let file: Arc<Mutex<VecDeque<Msg>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let etat = Rc::new(RefCell::new(Etat { en_cours: false, dossier: None, release: None, maj_en_cours: false }));
+        let file: File = Arc::new(Mutex::new(VecDeque::new()));
+
+        // Verification de version au lancement (en arriere-plan : l'interface reste utilisable hors ligne).
+        update::nettoyer();
+        {
+            let tx = envoyeur(&ui, &file);
+            std::thread::spawn(move || match update::verifier() {
+                Ok(Some(r)) => tx(Msg::MajDispo(r)),
+                Ok(None) => tx(Msg::MajInfo(format!("Version {} a jour.", env!("CARGO_PKG_VERSION")))),
+                Err(e) => tx(Msg::MajInfo(format!("Mise a jour non verifiee : {e}"))),
+            });
+        }
 
         let (ui2, etat2, file2) = (ui.clone(), etat.clone(), file.clone());
         let handler = nwg::full_bind_event_handler(&ui.window.handle, move |evt, data, handle| {
@@ -126,6 +159,9 @@ mod gui {
                 }
                 nwg::Event::OnButtonClick if handle == ui.btn_dossier.handle => {
                     if let Some(d) = &etat2.borrow().dossier { sys::open_folder(d); }
+                }
+                nwg::Event::OnButtonClick if handle == ui.btn_maj.handle => {
+                    lancer_maj(ui, &etat2, &file2);
                 }
                 nwg::Event::OnButtonClick if handle == ui.btn_quitter.handle => {
                     if quitter_ok(&etat2) { nwg::stop_thread_dispatch(); }
@@ -146,6 +182,27 @@ mod gui {
                                 ui.btn_dossier.set_enabled(e.dossier.is_some());
                                 ui.etape.set_text(&format!("Termine : {erreurs} erreur(s). Le rapport est enregistre dans le dossier de sauvegarde."));
                             }
+                            Msg::MajInfo(t) => ui.maj.set_text(&t),
+                            Msg::MajDispo(r) => {
+                                ui.maj.set_text(&format!("Nouvelle version {} disponible !", r.version));
+                                ui.btn_maj.set_visible(true);
+                                etat2.borrow_mut().release = Some(r);
+                            }
+                            Msg::MajErreur(e) => {
+                                etat2.borrow_mut().maj_en_cours = false;
+                                ui.btn_maj.set_enabled(true);
+                                ui.maj.set_text("Echec de la mise a jour.");
+                                sys::warn("Mise a jour", &format!("La mise a jour a echoue :\n\n{e}\n\nL'application actuelle reste utilisable."));
+                            }
+                            Msg::MajPrete(exe) => {
+                                // Nouvelle version en place : on la lance et on ferme celle-ci.
+                                if sys::spawn(&exe, &[]) {
+                                    nwg::stop_thread_dispatch();
+                                } else {
+                                    sys::warn("Mise a jour", "La mise a jour est installee. Relancez l'application.");
+                                    nwg::stop_thread_dispatch();
+                                }
+                            }
                         }
                     }
                     if !buf.is_empty() { ui.journal.append(&buf); ui.journal.scroll_lastline(); }
@@ -165,6 +222,29 @@ mod gui {
     }
 
     enum Mode { Sauvegarde, Restauration(PathBuf) }
+
+    fn lancer_maj(ui: &Ui, etat: &Rc<RefCell<Etat>>, file: &File) {
+        let r = {
+            let e = etat.borrow();
+            if e.maj_en_cours { return; }
+            if e.en_cours {
+                sys::info("Mise a jour", "Une sauvegarde/restauration est en cours. Mettez a jour une fois qu'elle est terminee.");
+                return;
+            }
+            match &e.release { Some(r) => r.clone(), None => return }
+        };
+        if !sys::ask("Mise a jour", &format!("Installer la version {} (actuelle : {}) ?\n\nL'application va telecharger la nouvelle version depuis GitHub, se remplacer puis redemarrer.", r.version, env!("CARGO_PKG_VERSION"))) {
+            return;
+        }
+        etat.borrow_mut().maj_en_cours = true;
+        ui.btn_maj.set_enabled(false);
+        ui.maj.set_text(&format!("Telechargement de la version {}...", r.version));
+        let tx = envoyeur(ui, file);
+        std::thread::spawn(move || match update::installer(&r) {
+            Ok(exe) => tx(Msg::MajPrete(exe)),
+            Err(e) => tx(Msg::MajErreur(e)),
+        });
+    }
 
     fn quitter_ok(etat: &Rc<RefCell<Etat>>) -> bool {
         !etat.borrow().en_cours || sys::ask("MigHelper", "Une operation est en cours. Quitter quand meme ?")
@@ -193,22 +273,17 @@ mod gui {
         }
     }
 
-    fn demarrer(ui: &Ui, etat: &Rc<RefCell<Etat>>, file: &Arc<Mutex<VecDeque<Msg>>>, mode: Mode) {
+    fn demarrer(ui: &Ui, etat: &Rc<RefCell<Etat>>, file: &File, mode: Mode) {
         {
             let mut e = etat.borrow_mut();
-            if e.en_cours { return; }
+            if e.en_cours || e.maj_en_cours { return; }
             e.en_cours = true;
         }
         ui.btn_save.set_enabled(false);
         ui.btn_restore.set_enabled(false);
         ui.btn_dossier.set_enabled(false);
         ui.journal.clear();
-        let sender = ui.notice.sender();
-        let q = file.clone();
-        let sink = Box::new(move |m: Msg| {
-            if let Ok(mut f) = q.lock() { f.push_back(m); }
-            sender.notice();
-        });
+        let sink = envoyeur(ui, file);
         std::thread::spawn(move || {
             let mut ctx = Ctx::new(sink);
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match mode {
