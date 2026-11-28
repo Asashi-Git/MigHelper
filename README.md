@@ -9,10 +9,36 @@ Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
 - **1. SAUVEGARDER** : cree sur le Bureau un dossier de sauvegarde au nom de l'utilisateur
   (ou dans `%USERPROFILE%` si le Bureau est dans OneDrive) avec favoris (HTML), CSV des mots de passe, .crd des identifiants, lecteurs
   reseau, imprimantes, adresses mail, fichiers .rdp, et un rapport `_rapport_<date>.txt`.
+  Puis, **si le technicien le confirme**, sauvegarde complete du poste avec AutoBackup7Pro
+  (voir ci-dessous) et verification de cette sauvegarde.
 - **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
   de l'exe, sinon selection manuelle), puis mots de passe / identifiants (assistes), lecteurs
   reseau (`net use`), liste des imprimantes, portail d'entreprise si RDP, et en dernier les
   favoris fusionnes ecrits dans chaque profil Chromium (+ import assiste Firefox).
+
+### Sauvegarde complete AutoBackup7Pro et verification
+Disque de migration attendu : `mighelper.exe`, `Fab's AutoBackup 7 Pro\AutoBackup7Pro.exe`
+et `BACKUP\` (sauvegardes d'AutoBackup : `BACKUP\<date>\<POSTE>\<utilisateur>\archive\...`).
+1. Fermeture des applications qui verrouillent des fichiers (navigateurs, Outlook, Office...).
+2. Lancement d'AutoBackup7Pro (exige les droits admin : invite UAC). Si droits insuffisants :
+   bouton **Compte dsi** (`runas /user:<POSTE>\dsi`, mot de passe saisi par le technicien dans
+   la console Windows, jamais vu par l'application), puis confirmation UAC.
+3. Le technicien fait la sauvegarde puis clique **Poursuivre**.
+4. Verification, **independante du verdict d'AutoBackup** (son rapport indique "terminee" meme
+   quand il a saute le Bureau / les Documents d'un profil) :
+   - rapport termine et non annule ;
+   - lignes Bureau et Mes documents presentes pour chaque profil (leur absence = dossier saute) ;
+   - nombre de fichiers et taille de `archive\Desktop` / `archive\Documents` conformes a l'inventaire ;
+   - fichiers de Bureau / Documents non copies (ouverts pendant la sauvegarde, ex. `.pst`) ;
+   - profils du poste absents de la sauvegarde ;
+   - relecture d'un echantillon de l'archive et comparaison octet par octet avec le poste.
+   Verdict **OK / A VERIFIER / ECHEC (ne pas migrer)**, avec relance possible, ecrit dans
+   `_verification_sauvegarde_complete_<date>.txt`.
+
+Verifier une sauvegarde existante (lecture seule) :
+```
+mighelper.exe --verifier-sauvegarde "F:\BACKUP\2026-11-26\POSTE" [--sortie resultat.txt]
+```
 
 Interface "ASCII" en mode sombre (banniere FIGlet, cartes, journal colore). Les etapes
 manuelles (exports/imports dans les navigateurs, Gestionnaire d'identification) s'affichent
