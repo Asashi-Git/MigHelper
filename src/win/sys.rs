@@ -67,7 +67,6 @@ pub fn now() -> String {
 // Dialogues au style de l'application (sombre, ASCII), utilisables depuis le thread du moteur.
 use crate::ui::dialog::{self, Kind};
 pub fn info(title: &str, text: &str) { dialog::show(title, text, Kind::Info); }
-pub fn warn(title: &str, text: &str) { dialog::show(title, text, Kind::Warn); }
 pub fn ask(title: &str, text: &str) -> bool { dialog::show(title, text, Kind::Ask) }
 
 /// Boite systeme minimale : seulement pour les erreurs fatales (panique), quand l'interface

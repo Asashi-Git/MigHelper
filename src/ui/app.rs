@@ -131,9 +131,10 @@ fn draw_card(c: &Canvas, a: &App, act: Act, col: i32, key: &str, title: &str, su
     let hov = en && a.hover == Some(act);
     if hov { c.fill(col, CARD_ROW, CARD_W, CARD_H, theme::PANEL); }
     c.frame(col, CARD_ROW, CARD_W, CARD_H, if hov { theme::ACCENT } else if en { theme::LINE } else { theme::FAINT });
-    c.text(col + 2, CARD_ROW, " ", theme::FG);
+    let bg = if hov { theme::PANEL } else { theme::BG };
+    c.fill(col + 2, CARD_ROW, title.chars().count() as i32 + 7, 1, bg);
     c.bold(col + 3, CARD_ROW, &format!("[{key}]"), if en { theme::ACCENT } else { theme::FAINT });
-    c.bold(col + 7, CARD_ROW, &format!("{title} "), if en { theme::BRIGHT } else { theme::DIM });
+    c.bold(col + 7, CARD_ROW, title, if en { theme::BRIGHT } else { theme::DIM });
     c.text(col + 3, CARD_ROW + 1, sub, if en { theme::ACCENT } else { theme::FAINT });
     for (i, l) in lines.iter().enumerate() {
         c.text(col + 3, CARD_ROW + 2 + i as i32, l, if en { theme::FG } else { theme::FAINT });
@@ -203,7 +204,7 @@ fn draw(a: &App, c: &Canvas) {
 
     // Journal
     c.frame(LOG_COL, LOG_ROW, LOG_W, LOG_H, theme::LINE);
-    c.text(LOG_COL + 2, LOG_ROW, " journal ", theme::DIM);
+    c.label(LOG_COL + 3, LOG_ROW, "journal", theme::DIM, theme::BG, false);
     let lines = log_lines(a);
     let vis = (LOG_H - 2) as usize;
     if lines.is_empty() {
@@ -224,7 +225,8 @@ fn draw(a: &App, c: &Canvas) {
                 c.text(LOG_COL + LOG_W - 1, LOG_ROW + 1 + (pos + r) as i32, "┃", theme::DIM);
             }
             let hint = if scroll > 0 { format!(" ↓ {scroll} ligne(s) plus bas · molette ") } else { " molette pour défiler ".to_string() };
-            c.text(LOG_COL + LOG_W - 2 - hint.chars().count() as i32, LOG_ROW + LOG_H - 1, &hint, theme::FAINT);
+            let hint = hint.trim();
+            c.label(LOG_COL + LOG_W - 3 - hint.chars().count() as i32, LOG_ROW + LOG_H - 1, hint, theme::DIM, theme::BG, false);
         }
     }
 
