@@ -68,6 +68,7 @@ pub fn now() -> String {
 use crate::ui::dialog::{self, Kind};
 pub fn info(title: &str, text: &str) { dialog::show(title, text, Kind::Info); }
 pub fn ask(title: &str, text: &str) -> bool { dialog::show(title, text, Kind::Ask) }
+pub fn warn(title: &str, text: &str) { dialog::show(title, text, Kind::Warn); }
 
 /// Boite systeme minimale : seulement pour les erreurs fatales (panique), quand l'interface
 /// elle-meme peut etre en cause.
@@ -271,4 +272,29 @@ pub fn est_reseau(p: &Path) -> bool {
         return unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(racine.as_ptr()) } == DRIVE_REMOTE;
     }
     false
+}
+
+// ------------------------------- Reseau -------------------------------
+/// Serveur interne dont la joignabilite decide de Sophos Connect SSO.
+pub const SERVEUR_INTERNE: [u8; 4] = [10, 10, 10, 26];
+pub fn ip_txt(ip: [u8; 4]) -> String { format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]) }
+
+/// Ping ICMP (IcmpSendEcho, sans droits admin ni fenetre). `essais` tentatives de `timeout_ms`.
+pub fn ping(ip: [u8; 4], essais: u32, timeout_ms: u32) -> bool {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho};
+    unsafe {
+        let h = IcmpCreateFile();
+        if h.is_null() || h == INVALID_HANDLE_VALUE { return false; }
+        let data = *b"MigHelper-ping..";
+        // ICMP_ECHO_REPLY (28 o en 32 bits, 40 en 64 bits) + donnees + 8 (erreur ICMP) : large marge.
+        let mut buf = [0u8; 256];
+        let mut ok = false;
+        for _ in 0..essais.max(1) {
+            let n = IcmpSendEcho(h, u32::from_le_bytes(ip), data.as_ptr() as *const _, data.len() as u16, null(), buf.as_mut_ptr() as *mut _, buf.len() as u32, timeout_ms);
+            // ICMP_ECHO_REPLY : Address (u32) puis Status (u32) ; 0 = IP_SUCCESS.
+            if n > 0 && u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]) == 0 { ok = true; break; }
+        }
+        IcmpCloseHandle(h);
+        ok
+    }
 }
