@@ -22,6 +22,11 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   Sophos Connect SSO est demande (portail d'entreprise ouvert) : toujours pour les sessions
   `direction@`, `directrice@`, `directeur@` (portables) ; sinon seulement si l'utilisateur avait
   des `.rdp` **et** que `10.10.10.26` ne repond pas au ping.
+- **Messagerie** : `Messagerie_<date>.txt` separe les **adresses des comptes** (fiables : session
+  Windows, comptes Office / OneDrive, comptes des profils Outlook, identites Thunderbird) des **autres
+  adresses trouvees** (a verifier : fichiers de configuration du nouveau Outlook, eM Client...), avec la
+  source de chaque adresse. Les faux positifs evidents sont ecartes (noms de fichiers, identifiants de
+  messages, serveurs Microsoft, no-reply).
 - **Fichiers RDP** : le recapitulatif `RDP\_rdp_resume_<date>.txt` donne pour chaque fichier le
   **Computer** et le **User name** affiches par la Connexion Bureau a distance (utilisateur memorise
   par Windows si le fichier n'en contient pas), plus les valeurs de la fenetre mstsc (`Default.rdp`)

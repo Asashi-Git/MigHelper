@@ -101,13 +101,25 @@ pub fn run(ctx: &mut Ctx) {
         String::new(),
         format!("Clients detectes : {}", if m.clients.is_empty() { "aucun".into() } else { m.clients.join(", ") }),
         String::new(),
-        "Adresses email trouvees :".into(),
+        "ADRESSES DES COMPTES (fiables : lues dans la configuration des comptes) :".into(),
     ];
-    if m.adresses.is_empty() { ml.push("  (aucune)".into()); } else { ml.extend(m.adresses.iter().map(|a| format!("  - {a}"))); }
-    ml.extend(["".into(), "Note : extraction fiable Outlook/Thunderbird ; best effort pour les autres.".into(),
+    if m.comptes.is_empty() { ml.push("  (aucune)".into()); }
+    for a in &m.comptes { ml.push(format!("  - {:<40} [{}]", a.adresse, a.sources.join(", "))); }
+    ml.push(String::new());
+    ml.push("AUTRES ADRESSES TROUVEES (a verifier : fichiers de configuration, peuvent etre des correspondants) :".into());
+    if m.autres.is_empty() { ml.push("  (aucune)".into()); }
+    for a in m.autres.iter().take(mail::MAX_AUTRES) {
+        let dom = if mail::meme_domaine(&m, a) { "  * meme domaine qu'un compte" } else { "" };
+        ml.push(format!("  - {:<40} [{} ; vue {} fois]{dom}", a.adresse, a.sources.join(", "), a.vues));
+    }
+    if m.autres.len() > mail::MAX_AUTRES { ml.push(format!("  ... et {} autre(s), moins probables, non listees.", m.autres.len() - mail::MAX_AUTRES)); }
+    ml.extend(["".into(), "Note : sont ecartes les noms de fichiers (logo@2x.png), identifiants techniques de messages,".into(),
+               "adresses de serveurs Microsoft et adresses de service (no-reply, notifications...).".into(),
                "Les webmails SaaS (Gmail, Outlook.com...) via navigateur ne sont pas listes.".into()]);
     let _ = write_txt(&root.join(format!("Messagerie_{date}.txt")), &ml.join("\n"));
-    ctx.log(&format!("Messagerie : {} client(s), {} adresse(s) -> Messagerie_{date}.txt", m.clients.len(), m.adresses.len()));
+    for a in &m.comptes { ctx.ok(&format!("Messagerie : {} ({})", a.adresse, a.sources.join(", "))); }
+    ctx.log(&format!("Messagerie : {} client(s), {} adresse(s) de compte, {} autre(s) a verifier -> Messagerie_{date}.txt",
+        m.clients.len(), m.comptes.len(), m.autres.len().min(mail::MAX_AUTRES)));
 
     // 8. RDP
     ctx.step("7/9 Fichiers RDP");
