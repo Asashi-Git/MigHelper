@@ -165,7 +165,7 @@ fn sophos(ctx: &mut Ctx, root: &Path) {
             }
         }
     }
-    let joignable = if rdp.is_empty() && direction.is_none() { None } else { Some(sys::ping(sys::SERVEUR_INTERNE, 3, 1000)) };
+    let joignable = if rdp.is_empty() && direction.is_none() { None } else { Some(sys::ping(sys::SERVEUR_INTERNE, 4, 1000)) };
     match joignable {
         Some(true) => ctx.ok(&format!("{ip} repond au ping (reseau interne)")),
         Some(false) => ctx.log(&format!("ATTENTION: {ip} ne repond pas au ping (hors reseau interne)")),
