@@ -5,7 +5,7 @@ des favoris, mots de passe (export/import assiste), identifiants Windows, lecteu
 imprimantes (liste), messagerie (adresses), fichiers RDP. Application Windows native.
 
 ## Utilisation
-Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (double-clic).
+Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (double-clic).
 - **1. SAUVEGARDER** : cree sur le Bureau un dossier de sauvegarde au nom de l'utilisateur
   (ou dans `%USERPROFILE%` si le Bureau est dans OneDrive) avec favoris (HTML), CSV des mots de passe, .crd des identifiants, lecteurs
   reseau, imprimantes, adresses mail, fichiers .rdp, et un rapport `_rapport_<date>.txt`.
@@ -30,7 +30,7 @@ Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   (vert = oui, rouge = non ; test toutes les 15 s).
 
 ### Sauvegarde complete AutoBackup7Pro et verification
-Disque de migration attendu : `mighelper.exe`, `Fab's AutoBackup 7 Pro\AutoBackup7Pro.exe`
+Disque de migration attendu : `MigHelper.exe`, `Fab's AutoBackup 7 Pro\AutoBackup7Pro.exe`
 et `BACKUP\` (sauvegardes d'AutoBackup : `BACKUP\<date>\<POSTE>\<utilisateur>\archive\...`).
 1. Controles : instance d'AutoBackup deja en cours, **autres sessions ouvertes** (a deconnecter),
    Bureau / Documents **rediriges sur le reseau** (AutoBackup en administrateur n'y a pas acces
@@ -55,7 +55,7 @@ et `BACKUP\` (sauvegardes d'AutoBackup : `BACKUP\<date>\<POSTE>\<utilisateur>\ar
 
 Verifier une sauvegarde existante (lecture seule) :
 ```
-mighelper.exe --verifier-sauvegarde "F:\BACKUP\2026-11-26\POSTE" [--sortie resultat.txt]
+MigHelper.exe --verifier-sauvegarde "F:\BACKUP\2026-11-26\POSTE" [--sortie resultat.txt]
 ```
 
 Interface "ASCII" en mode sombre (banniere FIGlet, cartes, journal colore). Les etapes
@@ -92,7 +92,7 @@ proposee par la mise a jour automatique).
 ## Mise a jour automatique
 Au lancement, l'app interroge `api.github.com/repos/Asashi-Git/MigHelper/releases/latest`
 (WinHTTP : TLS et proxy systeme). Si la release est plus recente, un bouton **Mettre a jour**
-apparait : telechargement de `mighelper.exe`, controle (en-tete MZ + taille), remplacement de
+apparait : telechargement de `MigHelper.exe`, controle (en-tete MZ + taille), remplacement de
 l'exe en place (l'ancien est renomme `.old` puis supprime au demarrage suivant), redemarrage.
 Hors ligne, l'app fonctionne normalement ("Mise a jour non verifiee").
 Le dossier de l'exe doit etre accessible en ecriture (sinon message d'erreur, app inchangee).

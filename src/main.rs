@@ -23,7 +23,7 @@ fn main() {
     }));
 
     // Mode ligne de commande : verifier une sauvegarde AutoBackup existante (lecture seule).
-    //   mighelper.exe --verifier-sauvegarde "F:\BACKUP\2026-11-26\POSTE" [--sortie resultat.txt]
+    //   MigHelper.exe --verifier-sauvegarde "F:\BACKUP\2026-11-26\POSTE" [--sortie resultat.txt]
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--verifier-sauvegarde") {
         verifier_en_ligne(&args, i);
@@ -46,7 +46,7 @@ fn main() {
 fn verifier_en_ligne(args: &[String], i: usize) {
     use win::{autobackup, Ctx, Msg};
     let Some(pc) = args.get(i + 1).map(std::path::PathBuf::from) else {
-        ui::dialog::show("MigHelper", "Usage : mighelper.exe --verifier-sauvegarde \"<BACKUP\\date\\POSTE>\" [--sortie fichier.txt]", ui::dialog::Kind::Info);
+        ui::dialog::show("MigHelper", "Usage : MigHelper.exe --verifier-sauvegarde \"<BACKUP\\date\\POSTE>\" [--sortie fichier.txt]", ui::dialog::Kind::Info);
         return;
     };
     let sortie = args.iter().position(|a| a == "--sortie").and_then(|j| args.get(j + 1)).map(std::path::PathBuf::from);

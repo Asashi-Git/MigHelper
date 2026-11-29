@@ -1,6 +1,6 @@
 [package]
 name = "mighelper"
-version = "2.6.0"
+version = "2.7.0"
 edition = "2021"
 build = "build.rs"
 
@@ -9,7 +9,7 @@ name = "mighelper_core"
 path = "src/lib.rs"
 
 [[bin]]
-name = "mighelper"
+name = "MigHelper"
 path = "src/main.rs"
 
 [dependencies]

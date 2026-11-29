@@ -10,7 +10,7 @@ use super::sys::wide;
 use mighelper_core::version::{self, Release};
 
 pub const DEPOT: &str = "Asashi-Git/MigHelper";
-pub const NOM_EXE: &str = "mighelper.exe";
+pub const NOM_EXE: &str = "MigHelper.exe";
 
 struct H(*mut core::ffi::c_void);
 impl Drop for H {
@@ -88,16 +88,38 @@ pub fn installer(r: &Release) -> Result<PathBuf, String> {
         let _ = std::fs::remove_file(&new);
         return Err(format!("remplacement impossible ({e})"));
     }
-    if let Err(e) = std::fs::rename(&new, &cur) {
+    // L'ancien nom "mighelper.exe" devient "MigHelper.exe" (nom libre : l'ancien vient d'etre renomme en .old).
+    let cible = if nom_sur_disque(&cur).as_deref() == Some(ANCIEN_NOM) { cur.with_file_name(NOM_EXE) } else { cur.clone() };
+    if let Err(e) = std::fs::rename(&new, &cible) {
         let _ = std::fs::rename(&old, &cur);
         return Err(format!("remplacement impossible ({e})"));
     }
-    Ok(cur)
+    Ok(cible)
+}
+
+/// Nom de l'exe avant la v2.7.0.
+const ANCIEN_NOM: &str = "mighelper.exe";
+
+/// Nom reel du fichier sur le disque (avec sa casse ; le chemin de lancement peut differer).
+fn nom_sur_disque(p: &std::path::Path) -> Option<String> {
+    let nom = p.file_name()?.to_string_lossy().to_string();
+    std::fs::read_dir(p.parent()?).ok()?.flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .find(|n| n.eq_ignore_ascii_case(&nom))
+}
+
+/// Exe encore nomme "mighelper.exe" (installe ou mis a jour par une ancienne version) :
+/// renomme en "MigHelper.exe" (Windows autorise le renommage d'un exe en cours d'execution).
+fn renommer_ancien(cur: &std::path::Path) {
+    if nom_sur_disque(cur).as_deref() == Some(ANCIEN_NOM) {
+        let _ = std::fs::rename(cur, cur.with_file_name(NOM_EXE));
+    }
 }
 
 /// Au demarrage : supprime l'ancien exe laisse par une mise a jour (il peut encore etre en cours de fermeture).
 pub fn nettoyer() {
     if let Ok(cur) = exe() {
+        renommer_ancien(&cur);
         let old = avec_suffixe(&cur, ".old");
         if !old.exists() { return; }
         std::thread::spawn(move || {
