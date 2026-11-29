@@ -101,7 +101,7 @@ mod tests {
     }
     #[test]
     fn champs_mstsc() {
-        let c = "full address:s:srv:3390\r\nusername:s:domidep\\OBouconne.Cpta1\r\n";
+        let c = "full address:s:srv:3390\r\nusername:s:CONTOSO\\jdupont.compta\r\n";
         assert_eq!(ordinateur(c).as_deref(), Some("srv:3390"));
         assert_eq!(utilisateur(c).as_deref(), Some(r"CONTOSO\jdupont.compta"));
         assert_eq!(ordinateur("username:s:x\r\nfull address:s:\r\n"), None);
