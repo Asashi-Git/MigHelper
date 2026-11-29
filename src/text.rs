@@ -60,6 +60,49 @@ pub fn extract_emails(s: &str) -> Vec<String> {
     out
 }
 
+/// Fins de "domaine" qui sont en realite des extensions de fichier (ex. logo@2x.png).
+const EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "bmp", "svg", "webp", "ico", "tif", "tiff", "js", "mjs", "css", "json", "xml",
+    "html", "htm", "txt", "log", "dll", "exe", "msi", "zip", "dat", "db", "tmp", "bin", "mp3", "mp4", "pdf", "ttf", "woff",
+];
+
+/// Adresse techniquement plausible : ni nom de fichier, ni identifiant de message / piece jointe,
+/// ni adresse de serveur interne Microsoft.
+pub fn adresse_plausible(a: &str) -> bool {
+    let a = a.to_ascii_lowercase();
+    let Some((local, dom)) = a.rsplit_once('@') else { return false };
+    if local.is_empty() || local.len() > 64 || dom.len() > 100 || local.starts_with('.') || local.ends_with('.') || local.contains("..") { return false; }
+    let tld = dom.rsplit('.').next().unwrap_or("");
+    if EXTENSIONS.contains(&tld) { return false; }
+    if [".local", ".lan", ".internal", ".localdomain", ".corp"].iter().any(|s| dom.ends_with(s)) { return false; }
+    if ["prod.outlook.com", "namprd", "eurprd", "outlook.office", "protection.outlook.com", "exchangelabs.com"].iter().any(|s| dom.contains(s)) { return false; }
+    // identifiants de message / Content-ID : partie locale ou label de domaine en hexadecimal / chiffres
+    let hexa = |s: &str| s.len() >= 8 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-' || c == '.') && s.chars().any(|c| c.is_ascii_digit());
+    if (local.len() >= 12 && hexa(local)) || dom.split('.').any(hexa) { return false; }
+    if local.len() >= 12 && local.chars().filter(|c| c.is_ascii_digit()).count() * 2 > local.len() { return false; }
+    true
+}
+
+/// Adresse de service (pas celle d'une personne) : no-reply, notifications, Microsoft...
+pub fn adresse_service(a: &str) -> bool {
+    let a = a.to_ascii_lowercase();
+    let Some((local, dom)) = a.rsplit_once('@') else { return true };
+    const LOCAUX: &[&str] = &["noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "do_not_reply", "postmaster",
+        "mailer-daemon", "notification", "notifications", "bounce", "bounces", "unsubscribe", "newsletter", "support", "nepasrepondre", "ne-pas-repondre"];
+    const DOMAINES: &[&str] = &["microsoft.com", "microsoftonline.com", "office.com", "office365.com", "sharepointonline.com",
+        "windows.com", "live.net", "example.com", "example.org", "exemple.fr", "contoso.com", "fabrikam.com", "sentry.io", "w3.org"];
+    LOCAUX.iter().any(|l| local == *l || local.starts_with(&format!("{l}.")) || local.starts_with(&format!("{l}-")) || local.starts_with(&format!("{l}+")))
+        || DOMAINES.iter().any(|d| dom == *d || dom.ends_with(&format!(".{d}")))
+}
+
+/// Adresses d'un texte, sans faux positifs evidents (fichiers, identifiants, services).
+pub fn emails_filtrees(s: &str) -> Vec<String> {
+    extract_emails(s).into_iter().filter(|a| adresse_plausible(a) && !adresse_service(a)).collect()
+}
+
+/// Domaine d'une adresse, en minuscules.
+pub fn domaine(a: &str) -> String { a.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()).unwrap_or_default() }
+
 /// Adresses de prefs.js (Thunderbird/Betterbird) : user_pref("mail.identity.idN.useremail", "x@y");
 pub fn thunderbird_emails(prefs: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -152,6 +195,22 @@ mod tests {
         assert_eq!(extract_emails("x jean.dupont@logiqe.fr; <a@b.co>"), vec!["jean.dupont@logiqe.fr", "a@b.co"]);
         assert_eq!(extract_emails("user@host.fr.123 rien@local"), vec!["user@host.fr"]);
         assert!(extract_emails("@@ pas d'adresse").is_empty());
+    }
+    #[test]
+    fn faux_positifs() {
+        for faux in ["logo@2x.png", "icon@3x.jpg", "image001.png@01DA2B3C.4D5E6F70", "ABC123DEF456@EX01.domaine.local",
+                     "a1b2c3d4e5f6a7b8@mail.fr", "20231105123456.abcdef@mx.fr", "user@namprd05.prod.outlook.com", "4815162342aa17@pages.fr"] {
+            assert!(!adresse_plausible(faux), "{faux} devrait etre rejetee");
+        }
+        for vrai in ["jean.dupont@logiqe.fr", "compta2@cabinet-x.fr", "direction@ehpad.fr", "j.martin+tag@gmail.com", "x@tenant.onmicrosoft.com", "0612345678@free.fr", "cafe2024@resto.fr"] {
+            assert!(adresse_plausible(vrai), "{vrai} devrait etre acceptee");
+        }
+        assert!(adresse_service("no-reply@sharepointonline.com"));
+        assert!(adresse_service("noreply@site.fr"));
+        assert!(adresse_service("a@email.microsoft.com"));
+        assert!(!adresse_service("jean.dupont@logiqe.fr"));
+        assert_eq!(emails_filtrees("logo@2x.png de: jean@logiqe.fr <noreply@x.fr>"), vec!["jean@logiqe.fr"]);
+        assert_eq!(domaine("A@Logiqe.FR"), "logiqe.fr");
     }
     #[test]
     fn thunderbird() {

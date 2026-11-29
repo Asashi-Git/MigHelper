@@ -110,7 +110,7 @@ mod tests {
         let _ = sys::mapped_drives();
         assert!(!sys::processes().is_empty());
         let m = mail::detecter();
-        let _ = (m.clients, m.adresses);
+        let _ = (m.clients, m.comptes, m.autres);
         let _ = browsers::installed();
         let _ = restore::candidats();
         let (code, _) = sys::run("cmdkey.exe", &["/list"]);
