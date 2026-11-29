@@ -310,11 +310,16 @@ fn fichiers_rdp(ctx: &mut Ctx, root: &Path, date: &str) {
     src.retain(|p| !p.to_string_lossy().to_lowercase().starts_with(&root_s));
     src.sort_by_key(|p| p.to_string_lossy().to_lowercase());
     src.dedup_by_key(|p| p.to_string_lossy().to_lowercase());
-    if src.is_empty() { ctx.log("RDP : aucun fichier .rdp trouve (Bureau / Documents)."); return; }
+    // Default.rdp (fichier cache de la Connexion Bureau a distance) : pas une connexion de
+    // l'utilisateur, mais il contient le "Computer" / "User name" affiches par mstsc.
+    let (defauts, src): (Vec<PathBuf>, Vec<PathBuf>) = src.into_iter().partition(|p| file_name(p).eq_ignore_ascii_case("default.rdp"));
+    let mstsc = resume_mstsc(&defauts);
+    if src.is_empty() && mstsc.is_empty() { ctx.log("RDP : aucun fichier .rdp trouve (Bureau / Documents)."); return; }
 
     let rdp_dir = root.join("RDP");
     let _ = std::fs::create_dir_all(&rdp_dir);
     let mut res = vec![format!("=== Fichiers RDP sauvegardes - {} ===", sys::now()), String::new()];
+    if src.is_empty() { res.push("(aucun fichier .rdp)".into()); res.push(String::new()); }
     for f in &src {
         let nom = file_name(f);
         let mut dst = rdp_dir.join(&nom);
@@ -330,10 +335,84 @@ fn fichiers_rdp(ctx: &mut Ctx, root: &Path, date: &str) {
         }
         res.push(format!("--- {nom}   ({}) ---", f.display()));
         if let Some(c) = read_text(f) {
-            for (k, v) in rdp::resume(&c) { res.push(format!("  {k:<22}: {v}")); }
+            for (k, v) in rdp::resume(&c) { res.push(format!("  {k:<24}: {v}")); }
+            // Sans "username" dans le fichier, mstsc affiche l'utilisateur memorise pour ce serveur.
+            if rdp::utilisateur(&c).is_none() {
+                match rdp::ordinateur(&c).and_then(|o| indice_utilisateur(&o)) {
+                    Some(u) => res.push(format!("  {:<24}: {u}   (memorise par Windows)", "User name (utilisateur)")),
+                    None => res.push(format!("  {:<24}: (non renseigne)", "User name (utilisateur)")),
+                }
+            }
+            if rdp::ordinateur(&c).is_none() { res.push(format!("  {:<24}: (non renseigne)", "Computer (ordinateur)")); }
         }
         res.push(String::new());
     }
+    if !mstsc.is_empty() {
+        res.push("=== Connexion Bureau a distance (mstsc) : valeurs memorisees ===".into());
+        res.push(String::new());
+        res.extend(mstsc.iter().cloned());
+    }
     let _ = write_txt(&rdp_dir.join(format!("_rdp_resume_{date}.txt")), &res.join("\n"));
+    for l in &mstsc { ctx.log(&format!("RDP (mstsc) {}", l.trim())); }
     ctx.log(&format!("RDP : {} fichier(s) -> dossier RDP (originaux copies + _rdp_resume_{date}.txt)", src.len()));
+}
+
+const CLE_MSTSC: &str = "Software\\Microsoft\\Terminal Server Client";
+
+/// Utilisateur memorise par mstsc pour un serveur (HKCU\...\Terminal Server Client\Servers\<serveur>\UsernameHint).
+fn indice_utilisateur(ordinateur: &str) -> Option<String> {
+    let servers = RegKey::predef(HKEY_CURRENT_USER).open_subkey(format!("{CLE_MSTSC}\\Servers")).ok()?;
+    for nom in [ordinateur.trim(), rdp::hote(ordinateur)] {
+        if let Ok(k) = servers.open_subkey(nom) {
+            if let Ok(u) = k.get_value::<String, _>("UsernameHint") { if !u.trim().is_empty() { return Some(u.trim().to_string()); } }
+        }
+    }
+    None
+}
+
+/// "Computer" / "User name" affiches a l'ouverture de la Connexion Bureau a distance
+/// (Default.rdp) et historique des serveurs (MRU + utilisateur memorise).
+fn resume_mstsc(defauts: &[PathBuf]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fichiers: Vec<PathBuf> = defauts.to_vec();
+    if let Some(d) = sys::known_folder(&sys::FOLDERID_Documents) { fichiers.push(d.join("Default.rdp")); }
+    fichiers.push(PathBuf::from(env("USERPROFILE")).join("Documents").join("Default.rdp"));
+    let mut vus: Vec<PathBuf> = Vec::new();
+    for f in fichiers {
+        if vus.iter().any(|v| super::same_path(v, &f)) { continue; }
+        vus.push(f.clone());
+        let Some(c) = read_text(&f) else { continue };
+        let ordi = rdp::ordinateur(&c);
+        let user = rdp::utilisateur(&c).or_else(|| ordi.as_deref().and_then(indice_utilisateur));
+        if ordi.is_none() && user.is_none() { continue; }
+        out.push(format!("--- Fenetre 'Connexion Bureau a distance'   ({}) ---", f.display()));
+        out.push(format!("  {:<24}: {}", "Computer (ordinateur)", ordi.as_deref().unwrap_or("(vide)")));
+        out.push(format!("  {:<24}: {}", "User name (utilisateur)", user.as_deref().unwrap_or("(vide)")));
+        out.push(String::new());
+    }
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let mut historique: Vec<String> = Vec::new();
+    if let Ok(k) = hkcu.open_subkey(format!("{CLE_MSTSC}\\Default")) {
+        for i in 0..10 {
+            if let Ok(s) = k.get_value::<String, _>(format!("MRU{i}")) {
+                if !s.trim().is_empty() && !historique.iter().any(|h| h.eq_ignore_ascii_case(s.trim())) { historique.push(s.trim().to_string()); }
+            }
+        }
+    }
+    if let Ok(k) = hkcu.open_subkey(format!("{CLE_MSTSC}\\Servers")) {
+        for s in k.enum_keys().flatten() {
+            if !historique.iter().any(|h| h.eq_ignore_ascii_case(&s)) { historique.push(s); }
+        }
+    }
+    if !historique.is_empty() {
+        out.push("--- Historique des ordinateurs (liste deroulante 'Computer') ---".into());
+        for h in &historique {
+            match indice_utilisateur(h) {
+                Some(u) => out.push(format!("  {h:<32} User name : {u}")),
+                None => out.push(format!("  {h}")),
+            }
+        }
+        out.push(String::new());
+    }
+    out
 }

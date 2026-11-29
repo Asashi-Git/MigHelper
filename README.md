@@ -15,9 +15,19 @@ Lancer `mighelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
 - **[ a ] Lancer AutoBackup7Pro** (barre du bas) : AutoBackup7Pro + verification seuls, sans
   sauvegarde de session (ex. depuis la session `dsi` quand AutoBackup ne se lance pas ailleurs).
 - **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
-  de l'exe, sinon selection manuelle), puis mots de passe / identifiants (assistes), lecteurs
-  reseau (`net use`), liste des imprimantes, portail d'entreprise si RDP, et en dernier les
+  de l'exe, sinon selection manuelle), applique le theme Windows 11 **Glow** et une image sombre
+  sur l'ecran de verrouillage, puis mots de passe / identifiants (assistes), lecteurs
+  reseau (`net use`), liste des imprimantes, **Sophos Connect SSO** si necessaire, et en dernier les
   favoris fusionnes ecrits dans chaque profil Chromium (+ import assiste Firefox).
+  Sophos Connect SSO est demande (portail d'entreprise ouvert) : toujours pour les sessions
+  `direction@`, `directrice@`, `directeur@` (portables) ; sinon seulement si l'utilisateur avait
+  des `.rdp` **et** que `10.10.10.26` ne repond pas au ping.
+- **Fichiers RDP** : le recapitulatif `RDP\_rdp_resume_<date>.txt` donne pour chaque fichier le
+  **Computer** et le **User name** affiches par la Connexion Bureau a distance (utilisateur memorise
+  par Windows si le fichier n'en contient pas), plus les valeurs de la fenetre mstsc (`Default.rdp`)
+  et l'historique des ordinateurs.
+- Sous l'etat de mise a jour, une pastille indique si `10.10.10.26` repond au ping
+  (vert = oui, rouge = non ; test toutes les 15 s).
 
 ### Sauvegarde complete AutoBackup7Pro et verification
 Disque de migration attendu : `mighelper.exe`, `Fab's AutoBackup 7 Pro\AutoBackup7Pro.exe`
@@ -86,6 +96,3 @@ apparait : telechargement de `mighelper.exe`, controle (en-tete MZ + taille), re
 l'exe en place (l'ancien est renomme `.old` puis supprime au demarrage suivant), redemarrage.
 Hors ligne, l'app fonctionne normalement ("Mise a jour non verifiee").
 Le dossier de l'exe doit etre accessible en ecriture (sinon message d'erreur, app inchangee).
-
-## A venir
-- Lancement de FabsAutoBackup en fin de parcours.

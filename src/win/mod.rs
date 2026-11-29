@@ -1,5 +1,6 @@
 //! Couche Windows : moteur de sauvegarde / restauration (equivalent du script PowerShell v8).
 
+pub mod apparence;
 pub mod autobackup;
 pub mod backup;
 pub mod browsers;
@@ -23,6 +24,8 @@ pub enum Msg {
     /// Mise a jour installee : relancer cet exe.
     MajPrete(PathBuf),
     MajErreur(String),
+    /// Resultat du ping du serveur interne (pastille sous l etat de mise a jour).
+    Ping(bool),
 }
 
 /// Contexte d'execution : journal (interface + fichier) et compteur d'erreurs.

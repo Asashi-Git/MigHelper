@@ -64,6 +64,8 @@ struct App {
     dossier: Option<PathBuf>,
     maj_txt: String,
     maj_etat: MajEtat,
+    /// Ping du serveur interne : None = en cours, Some(true) = repond.
+    ping: Option<bool>,
     release: Option<Release>,
     hover: Option<Act>,
     tracking: bool,
@@ -171,6 +173,10 @@ fn draw(a: &App, c: &Canvas) {
     };
     c.text(ic, 6, puce, col);
     c.text_max(ic + 2, 6, &txt, 22, col);
+    // Serveur interne : vert = repond au ping, rouge = ne repond pas, gris = test en cours
+    let pcol = match a.ping { Some(true) => theme::GREEN, Some(false) => theme::RED, None => theme::DIM };
+    c.text(ic, 7, "•", pcol);
+    c.text_max(ic + 2, 7, &sys::ip_txt(sys::SERVEUR_INTERNE), 22, pcol);
 
     // Cartes
     draw_card(c, a, Act::Save, CARD1_COL, "1", "SAUVEGARDER", "pré-migration",
@@ -408,6 +414,7 @@ fn engine(hwnd: HWND) {
                     apres.push(Apres::Erreur(e));
                 }
                 Msg::MajPrete(exe) => apres.push(Apres::Relancer(exe)),
+                Msg::Ping(ok) => a.ping = Some(ok),
             }
         }
         if !occupe(a) { unsafe { KillTimer(hwnd, TIMER_SPIN); } }
@@ -546,7 +553,7 @@ pub fn run() -> Result<(), String> {
         let file: File = Arc::new(Mutex::new(VecDeque::new()));
         APP.with(|a| *a.borrow_mut() = Some(App {
             fonts, log: Vec::new(), scroll: 0, etape: String::new(), progress: None, en_cours: false, fini: None,
-            dossier: None, maj_txt: "recherche de mise à jour...".into(), maj_etat: MajEtat::Verif, release: None,
+            dossier: None, maj_txt: "recherche de mise à jour...".into(), maj_etat: MajEtat::Verif, ping: None, release: None,
             hover: None, tracking: false, spin: 0, file: file.clone(),
         }));
 
@@ -565,6 +572,12 @@ pub fn run() -> Result<(), String> {
 
         // Verification de version en arriere-plan (l'interface reste utilisable hors ligne).
         update::nettoyer();
+        // Ping du serveur interne en continu (toutes les 15 s), affiche sous l etat de mise a jour.
+        let tx_ping = sender(hwnd, file.clone());
+        std::thread::spawn(move || loop {
+            tx_ping(Msg::Ping(sys::ping(sys::SERVEUR_INTERNE, 2, 1000)));
+            std::thread::sleep(std::time::Duration::from_secs(15));
+        });
         let tx = sender(hwnd, file);
         std::thread::spawn(move || match update::verifier() {
             Ok(Some(r)) => tx(Msg::MajDispo(r)),
