@@ -12,6 +12,6 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", manifest.display());
     }
     if target_os == "windows" {
-        embed_resource::compile_for("mighelper.rc", ["mighelper"], embed_resource::NONE).manifest_optional().unwrap();
+        embed_resource::compile_for("mighelper.rc", ["MigHelper"], embed_resource::NONE).manifest_optional().unwrap();
     }
 }

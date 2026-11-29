@@ -1,7 +1,7 @@
 name: build
 
 # Chaque push sur main : tests + build. Si la version de Cargo.toml n'a pas encore de
-# release (tag vX.Y.Z), une release est publiee avec mighelper.exe : c'est elle que
+# release (tag vX.Y.Z), une release est publiee avec MigHelper.exe : c'est elle que
 # l'application telecharge via son bouton "Mettre a jour".
 # => pour publier une mise a jour : augmenter `version` dans Cargo.toml et pousser.
 
@@ -48,8 +48,8 @@ jobs:
       - name: Publier l'exe en artefact
         uses: actions/upload-artifact@v4
         with:
-          name: mighelper-${{ steps.ver.outputs.version }}
-          path: target/release/mighelper.exe
+          name: MigHelper-${{ steps.ver.outputs.version }}
+          path: target/release/MigHelper.exe
 
       - name: Publier la release v${{ steps.ver.outputs.version }}
         if: github.ref == 'refs/heads/main' && steps.ver.outputs.exists == 'false'
@@ -60,7 +60,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           make_latest: true
-          files: target/release/mighelper.exe
+          files: target/release/MigHelper.exe
 
       # Version deja publiee : l'exe va dans la prerelease "preview" (build de developpement),
       # ignoree par la mise a jour automatique (qui ne lit que la derniere release stable).
@@ -74,5 +74,5 @@ jobs:
           prerelease: true
           make_latest: false
           target_commitish: ${{ github.sha }}
-          files: target/release/mighelper.exe
+          files: target/release/MigHelper.exe
           overwrite_files: true
