@@ -85,7 +85,7 @@ mod tests {
     }
     #[test]
     fn direction() {
-        assert!(session_direction("direction@domidep.fr"));
+        assert!(session_direction("direction@exemple.fr"));
         assert!(session_direction("Directrice@x.fr"));
         assert!(session_direction(r"AzureAD\directeur"));
         assert!(session_direction("directeur"));
@@ -103,7 +103,7 @@ mod tests {
     fn champs_mstsc() {
         let c = "full address:s:srv:3390\r\nusername:s:domidep\\OBouconne.Cpta1\r\n";
         assert_eq!(ordinateur(c).as_deref(), Some("srv:3390"));
-        assert_eq!(utilisateur(c).as_deref(), Some(r"domidep\OBouconne.Cpta1"));
+        assert_eq!(utilisateur(c).as_deref(), Some(r"CONTOSO\jdupont.compta"));
         assert_eq!(ordinateur("username:s:x\r\nfull address:s:\r\n"), None);
     }
     #[test]
