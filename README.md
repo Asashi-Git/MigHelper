@@ -27,7 +27,7 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   par Windows si le fichier n'en contient pas), plus les valeurs de la fenetre mstsc (`Default.rdp`)
   et l'historique des ordinateurs.
 - Sous l'etat de mise a jour, une pastille indique si `10.10.10.26` repond au ping
-  (vert = oui, rouge = non ; test toutes les 15 s).
+  (vert = oui, rouge = aucune reponse a 4 pings ; test toutes les 15 s).
 
 ### Sauvegarde complete AutoBackup7Pro et verification
 Disque de migration attendu : `MigHelper.exe`, `Fab's AutoBackup 7 Pro\AutoBackup7Pro.exe`

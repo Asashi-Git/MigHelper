@@ -575,7 +575,7 @@ pub fn run() -> Result<(), String> {
         // Ping du serveur interne en continu (toutes les 15 s), affiche sous l etat de mise a jour.
         let tx_ping = sender(hwnd, file.clone());
         std::thread::spawn(move || loop {
-            tx_ping(Msg::Ping(sys::ping(sys::SERVEUR_INTERNE, 2, 1000)));
+            tx_ping(Msg::Ping(sys::ping(sys::SERVEUR_INTERNE, 4, 1000)));
             std::thread::sleep(std::time::Duration::from_secs(15));
         });
         let tx = sender(hwnd, file);
