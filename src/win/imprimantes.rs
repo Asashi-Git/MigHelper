@@ -148,7 +148,7 @@ pub fn restaurer(ctx: &mut Ctx, root: &Path) {
 
 /// Relance MigHelper en administrateur (localadmin) pour installer les imprimantes du plan.
 fn installer(ctx: &mut Ctx, plan: &[Vec<String>], manuel: &mut Vec<String>) {
-    let liste = plan.iter().map(|p| format!("  » {}  ({}, {})", p[0], p[1], p[3])).collect::<Vec<_>>().join("\n");
+    let liste = plan.iter().map(|p| if p[2].to_lowercase().ends_with(".exe") { format!("  » {}  ({}) : installeur du fabricant", p[0], p[3]) } else { format!("  » {}  ({}, {})", p[0], p[1], p[3]) }).collect::<Vec<_>>().join("\n");
     let choix = dialog::choose("Imprimantes", &format!(
         "{} imprimante(s) a installer automatiquement :\n{liste}\n\nL'installation des drivers demande les droits administrateur.\nUne invite Windows va s'ouvrir : saisissez le compte .\\{COMPTE_ADMIN} et son mot de passe.",
         plan.len()), Kind::Ask, &["Installer", "Passer"], 1);
@@ -224,24 +224,47 @@ fn lancer_eleve(exe: &Path, params: &str) -> Result<(), String> {
 
 // ------------------------------- Installation (processus administrateur) -------------------------------
 
-/// Extrait du paquet le dossier du .inf puis l'ajoute au magasin de drivers (pnputil).
-fn ajouter_driver(paquet: &[pack::Entree], inf: &str, dest: &Path) -> Result<(), String> {
-    let prefixe = match inf.rfind('/') { Some(i) => inf[..=i].to_lowercase(), None => String::new() };
-    let mut chemin_inf = None;
-    for e in paquet.iter().filter(|e| e.chemin.to_lowercase().starts_with(&prefixe)) {
+/// Extrait du paquet un installeur .exe (seul) ou tout le dossier d'un .inf. Renvoie le chemin du fichier.
+fn extraire(paquet: &[pack::Entree], fichier: &str, dest: &Path) -> Result<PathBuf, String> {
+    let exe = fichier.to_lowercase().ends_with(".exe");
+    let prefixe = match fichier.rfind('/') { Some(i) => fichier[..=i].to_lowercase(), None => String::new() };
+    let garder = |c: &str| if exe { c.eq_ignore_ascii_case(fichier) } else { c.to_lowercase().starts_with(&prefixe) };
+    let mut chemin = None;
+    for e in paquet.iter().filter(|e| garder(&e.chemin)) {
         let data = miniz_oxide::inflate::decompress_to_vec(e.donnees).map_err(|_| format!("{} : donnees corrompues", e.chemin))?;
         if data.len() as u64 != e.taille { return Err(format!("{} : taille inattendue", e.chemin)); }
         let f = dest.join(e.chemin.replace('/', "\\"));
         if let Some(d) = f.parent() { std::fs::create_dir_all(d).map_err(|x| x.to_string())?; }
         std::fs::write(&f, &data).map_err(|x| format!("{} : {x}", f.display()))?;
-        if e.chemin.eq_ignore_ascii_case(inf) { chemin_inf = Some(f); }
+        if e.chemin.eq_ignore_ascii_case(fichier) { chemin = Some(f); }
     }
-    let f = chemin_inf.ok_or_else(|| format!("{inf} absent de l'application"))?;
+    chemin.ok_or_else(|| format!("{fichier} absent de l'application"))
+}
+
+/// Ajoute un driver .inf au magasin de drivers (pnputil).
+fn ajouter_inf(f: &Path) -> Result<(), String> {
     let pnputil = PathBuf::from(env("SystemRoot")).join("System32").join("pnputil.exe");
     let (code, out) = sys::run(&pnputil.to_string_lossy(), &["/add-driver", &f.to_string_lossy()]);
     // 259 : deja present ; 3010 : redemarrage conseille
     if code == 0 || code == 259 || code == 3010 { Ok(()) }
     else { Err(format!("pnputil code {code} : {}", out.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or(""))) }
+}
+
+/// Lance l'installeur du fabricant (fenetres visibles) et attend sa fermeture.
+fn lancer_installeur(exe: &Path, imprimantes: &[String]) -> Result<(), String> {
+    let nom = exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    dialog::show("Installeur d'imprimante", &format!(
+        "L'installeur du fabricant va s'ouvrir :\n  {nom}\n\nImprimante(s) concernee(s) :\n{}\n\n» Installez le driver. Si l'installeur demande l'imprimante, utilisez l'adresse IP ci-dessus.\n» Allez jusqu'au bout puis fermez l'installeur : MigHelper cree ensuite l'imprimante\n  (avec son nom et son adresse) si l'installeur ne l'a pas deja fait.",
+        imprimantes.iter().map(|i| format!("  » {i}")).collect::<Vec<_>>().join("\n")), Kind::Info);
+    let mut cmd = std::process::Command::new(exe);
+    if let Some(d) = exe.parent() { cmd.current_dir(d); }
+    cmd.status().map(|_| ()).map_err(|e| format!("lancement de {nom} impossible ({e})"))
+}
+
+/// Noms des drivers d'imprimante installes sur le poste.
+fn drivers_installes(ps_exe: &Path) -> Vec<String> {
+    let (_, out) = sys::run(&ps_exe.to_string_lossy(), &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "Get-PrinterDriver | ForEach-Object { $_.Name }"]);
+    out.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
 }
 
 fn script_imprimante(nom: &str, driver: &str, adr: &str, num: u32, protocole: &str, file: &str) -> String {
@@ -259,8 +282,11 @@ fn script_imprimante(nom: &str, driver: &str, adr: &str, num: u32, protocole: &s
         "try { ".to_string()
             + &format!("if (-not (Get-PrinterDriver -Name {d} -ErrorAction SilentlyContinue)) {{ Add-PrinterDriver -Name {d} }}; ")
             + &format!("if (Get-Printer -Name {n} -ErrorAction SilentlyContinue) {{ 'MIGHELPER-EXISTE' }} else {{ ")
+            // deja creee (par l'installeur du fabricant ou avant) sous un autre nom, meme adresse : pas de doublon
+            + &format!("$ip = Get-Printer | Where-Object {{ $pp = Get-PrinterPort -Name $_.PortName -ErrorAction SilentlyContinue; $pp -and $pp.PrinterHostAddress -eq {a} }} | Select-Object -First 1; ", a = ps(adr))
+            + "if ($ip) { 'MIGHELPER-IP ' + $ip.Name } else { "
             + &format!("if (-not (Get-PrinterPort -Name {p} -ErrorAction SilentlyContinue)) {{ {ajout_port} }}; ")
-            + &format!("Add-Printer -Name {n} -DriverName {d} -PortName {p}; 'MIGHELPER-OK' }} ")
+            + &format!("Add-Printer -Name {n} -DriverName {d} -PortName {p}; 'MIGHELPER-OK' }} }} ")
             + "} catch { 'MIGHELPER-ERREUR ' + $_.Exception.Message }",
     ].join("; ")
 }
@@ -271,24 +297,42 @@ pub fn installer_eleve(plan: &Path, sortie: &Path) {
     let recs = read_text(plan).map(|s| text::csv_records(&s)).unwrap_or_default();
     let paquet = match pack::lire(PACK) { Ok(p) => p, Err(e) => { journal.push(format!("ERREUR|drivers|{e}")); Vec::new() } };
     let dest = dossier_travail().join("drivers");
-    let mut drivers: Vec<(String, Result<(), String>)> = Vec::new();
     let ps_exe = PathBuf::from(env("SystemRoot")).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    let g = |r: &std::collections::HashMap<String, String>, k: &str| r.get(k).cloned().unwrap_or_default();
+
+    // 1. Chaque driver une seule fois : .inf ajoute au magasin, ou installeur du fabricant lance.
+    let mut fichiers: Vec<(String, Result<(), String>)> = Vec::new();
     for r in &recs {
-        let g = |k: &str| r.get(k).cloned().unwrap_or_default();
-        let (nom, inf) = (g("Nom"), g("Inf"));
-        if !drivers.iter().any(|(i, _)| i.eq_ignore_ascii_case(&inf)) {
-            let res = ajouter_driver(&paquet, &inf, &dest);
-            drivers.push((inf.clone(), res));
-        }
-        if let Some((_, Err(e))) = drivers.iter().find(|(i, _)| i.eq_ignore_ascii_case(&inf)) {
-            journal.push(format!("ERREUR|{nom}|driver {} : {e}", g("Driver")));
+        let f = g(r, "Inf");
+        if fichiers.iter().any(|(x, _)| x.eq_ignore_ascii_case(&f)) { continue; }
+        let concernees: Vec<String> = recs.iter().filter(|x| g(x, "Inf").eq_ignore_ascii_case(&f))
+            .map(|x| format!("{}  ({})", g(x, "Nom"), g(x, "Adresse"))).collect();
+        let res = extraire(&paquet, &f, &dest).and_then(|p| {
+            if f.to_lowercase().ends_with(".exe") { lancer_installeur(&p, &concernees) } else { ajouter_inf(&p) }
+        });
+        fichiers.push((f, res));
+    }
+    let installes = drivers_installes(&ps_exe);
+
+    // 2. Chaque imprimante : driver (nom exact, ou installe par l'installeur), port IP, imprimante.
+    for r in &recs {
+        let (nom, f) = (g(r, "Nom"), g(r, "Inf"));
+        if let Some((_, Err(e))) = fichiers.iter().find(|(x, _)| x.eq_ignore_ascii_case(&f)) {
+            journal.push(format!("ERREUR|{nom}|driver : {e}"));
             continue;
         }
-        let script = script_imprimante(&nom, &g("Driver"), &g("Adresse"), g("PortTCP").parse().unwrap_or(9100), &g("Protocole"), &g("File"));
+        let driver = if f.to_lowercase().ends_with(".exe") {
+            match imp::choisir_driver(&g(r, "Driver"), &installes) {
+                Some(d) => d.clone(),
+                None => { journal.push(format!("ERREUR|{nom}|aucun driver « {} » installe apres l'installeur", g(r, "Driver"))); continue; }
+            }
+        } else { g(r, "Driver") };
+        let script = script_imprimante(&nom, &driver, &g(r, "Adresse"), g(r, "PortTCP").parse().unwrap_or(9100), &g(r, "Protocole"), &g(r, "File"));
         let (_, out) = sys::run(&ps_exe.to_string_lossy(), &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
         let sortie_ps = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
-        if out.contains("MIGHELPER-OK") { journal.push(format!("OK|{nom}|installee ({}, {})", g("Driver"), g("Adresse"))); }
+        if out.contains("MIGHELPER-OK") { journal.push(format!("OK|{nom}|installee ({driver}, {})", g(r, "Adresse"))); }
         else if out.contains("MIGHELPER-EXISTE") { journal.push(format!("OK|{nom}|deja presente")); }
+        else if let Some(i) = sortie_ps.find("MIGHELPER-IP ") { journal.push(format!("OK|{nom}|deja installee sous le nom « {} » (meme adresse IP)", sortie_ps[i + 13..].trim())); }
         else if let Some(i) = sortie_ps.find("MIGHELPER-ERREUR") { journal.push(format!("ERREUR|{nom}|{}", sortie_ps[i + 16..].trim())); }
         else { journal.push(format!("ERREUR|{nom}|{}", if sortie_ps.is_empty() { "aucune reponse de PowerShell".to_string() } else { sortie_ps })); }
     }

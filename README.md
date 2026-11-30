@@ -32,9 +32,13 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   modele est au **catalogue** installees automatiquement (driver integre a l'exe, MigHelper relance en
   administrateur : le technicien saisit `.\localadmin` dans l'invite Windows) ; imprimante par defaut
   remise ; le reste est liste "A FAIRE" dans le journal.
-  **Ajouter un modele** : deposer le dossier du driver (avec son `.inf`) dans `drivers/imprimantes/`,
-  ajouter une ligne `motif ; nom du driver ; chemin du .inf` dans `drivers/imprimantes/catalogue.txt`,
-  augmenter la version et pousser : les drivers sont integres (compresses) dans `MigHelper.exe`.
+  **Ajouter un modele** : deposer dans `drivers/imprimantes/` soit le dossier du driver (avec son
+  `.inf`), soit l'**installeur du fabricant** (`.exe`), ajouter une ligne `motif ; driver ; fichier`
+  dans `drivers/imprimantes/catalogue.txt` (format detaille en tete du fichier), augmenter la version et
+  pousser : tout est integre (compresse) dans `MigHelper.exe`. Un installeur `.exe` est lance avec les
+  droits `localadmin` pour que le technicien le deroule ; MigHelper cree ensuite l'imprimante (nom et
+  adresse IP de l'ancien poste) si l'installeur ne l'a pas fait.
+  Modeles actuels : SHARP MX-3051 (installeur Sharp PCL6/PS 64 bits).
 - **Messagerie** : `Messagerie_<date>.txt` separe les **adresses des comptes** (fiables : session
   Windows, comptes Office / OneDrive, comptes des profils Outlook, identites Thunderbird) des **autres
   adresses trouvees** (a verifier : fichiers de configuration du nouveau Outlook, eM Client...), avec la
