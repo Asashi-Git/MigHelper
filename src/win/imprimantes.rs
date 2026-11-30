@@ -137,7 +137,7 @@ pub fn restaurer(ctx: &mut Ctx, root: &Path) {
             if unsafe { SetDefaultPrinterW(wide(&defaut).as_ptr()) } != 0 { ctx.ok(&format!("imprimante par defaut : {defaut}")); }
             else { manuel.push(format!("{defaut}  ->  a definir comme imprimante par defaut")); }
         } else {
-            ctx.log(&format!("INFO    : imprimante par defaut de l'ancien poste : {defaut} (non installee)"));
+            ctx.log(&format!("INFO    : imprimante par defaut de l'ancien poste : {defaut} (pas encore installee : a definir par defaut apres l'installeur si besoin)"));
         }
     }
     for m in &manuel { ctx.log(&format!("A FAIRE : {m}")); }
@@ -148,10 +148,13 @@ pub fn restaurer(ctx: &mut Ctx, root: &Path) {
 
 /// Relance MigHelper en administrateur (localadmin) pour installer les imprimantes du plan.
 fn installer(ctx: &mut Ctx, plan: &[Vec<String>], manuel: &mut Vec<String>) {
-    let liste = plan.iter().map(|p| if p[2].to_lowercase().ends_with(".exe") { format!("  » {}  ({}) : installeur du fabricant", p[0], p[3]) } else { format!("  » {}  ({}, {})", p[0], p[1], p[3]) }).collect::<Vec<_>>().join("\n");
+    let liste = plan.iter().map(|p| if p[2].to_lowercase().ends_with(".exe") { format!("  » {}  (ancienne IP : {}) : installeur du fabricant", p[0], p[3]) } else { format!("  » {}  ({}, {})", p[0], p[1], p[3]) }).collect::<Vec<_>>().join("\n");
     let choix = dialog::choose("Imprimantes", &format!(
-        "{} imprimante(s) a installer automatiquement :\n{liste}\n\nL'installation des drivers demande les droits administrateur.\nUne invite Windows va s'ouvrir : saisissez le compte .\\{COMPTE_ADMIN} et son mot de passe.",
-        plan.len()), Kind::Ask, &["Installer", "Passer"], 1);
+        "{} imprimante(s) a installer automatiquement :\n{liste}\n\nL'installation des drivers demande les droits administrateur.\nUne invite Windows va s'ouvrir : saisissez le compte .\\{COMPTE_ADMIN} et son mot de passe.{}",
+        plan.len(),
+        if plan.iter().any(|p| p[2].to_lowercase().ends_with(".exe")) {
+            "\n\nL'installeur du fabricant s'ouvre ensuite : deroulez-le (adresse IP a saisir).\nMigHelper continue sans l'attendre."
+        } else { "" }), Kind::Ask, &["Installer", "Passer"], 1);
     let a_la_main = |manuel: &mut Vec<String>, raison: &str| for p in plan { manuel.push(format!("{}  ->  {raison}", p[0])); };
     if choix != 0 { a_la_main(manuel, "installation automatique passee"); return; }
 
@@ -250,21 +253,13 @@ fn ajouter_inf(f: &Path) -> Result<(), String> {
     else { Err(format!("pnputil code {code} : {}", out.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or(""))) }
 }
 
-/// Lance l'installeur du fabricant (fenetres visibles) et attend sa fermeture.
-fn lancer_installeur(exe: &Path, imprimantes: &[String]) -> Result<(), String> {
+/// Lance l'installeur du fabricant (avec les droits de ce processus : localadmin) SANS l'attendre :
+/// le technicien le deroule (adresse IP comprise), MigHelper passe a la suite.
+fn lancer_installeur(exe: &Path) -> Result<(), String> {
     let nom = exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    dialog::show("Installeur d'imprimante", &format!(
-        "L'installeur du fabricant va s'ouvrir :\n  {nom}\n\nImprimante(s) concernee(s) :\n{}\n\n» Installez le driver. Si l'installeur demande l'imprimante, utilisez l'adresse IP ci-dessus.\n» Allez jusqu'au bout puis fermez l'installeur : MigHelper cree ensuite l'imprimante\n  (avec son nom et son adresse) si l'installeur ne l'a pas deja fait.",
-        imprimantes.iter().map(|i| format!("  » {i}")).collect::<Vec<_>>().join("\n")), Kind::Info);
     let mut cmd = std::process::Command::new(exe);
     if let Some(d) = exe.parent() { cmd.current_dir(d); }
-    cmd.status().map(|_| ()).map_err(|e| format!("lancement de {nom} impossible ({e})"))
-}
-
-/// Noms des drivers d'imprimante installes sur le poste.
-fn drivers_installes(ps_exe: &Path) -> Vec<String> {
-    let (_, out) = sys::run(&ps_exe.to_string_lossy(), &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "Get-PrinterDriver | ForEach-Object { $_.Name }"]);
-    out.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+    cmd.spawn().map(|_| ()).map_err(|e| format!("lancement de {nom} impossible ({e})"))
 }
 
 fn script_imprimante(nom: &str, driver: &str, adr: &str, num: u32, protocole: &str, file: &str) -> String {
@@ -302,31 +297,28 @@ pub fn installer_eleve(plan: &Path, sortie: &Path) {
 
     // 1. Chaque driver une seule fois : .inf ajoute au magasin, ou installeur du fabricant lance.
     let mut fichiers: Vec<(String, Result<(), String>)> = Vec::new();
+    let mut installeur_lance = false;
     for r in &recs {
         let f = g(r, "Inf");
         if fichiers.iter().any(|(x, _)| x.eq_ignore_ascii_case(&f)) { continue; }
-        let concernees: Vec<String> = recs.iter().filter(|x| g(x, "Inf").eq_ignore_ascii_case(&f))
-            .map(|x| format!("{}  ({})", g(x, "Nom"), g(x, "Adresse"))).collect();
-        let res = extraire(&paquet, &f, &dest).and_then(|p| {
-            if f.to_lowercase().ends_with(".exe") { lancer_installeur(&p, &concernees) } else { ajouter_inf(&p) }
-        });
+        let exe = f.to_lowercase().ends_with(".exe");
+        let res = extraire(&paquet, &f, &dest).and_then(|p| if exe { lancer_installeur(&p) } else { ajouter_inf(&p) });
+        if exe && res.is_ok() { installeur_lance = true; }
         fichiers.push((f, res));
     }
-    let installes = drivers_installes(&ps_exe);
 
-    // 2. Chaque imprimante : driver (nom exact, ou installe par l'installeur), port IP, imprimante.
+    // 2. Chaque imprimante : installeur lance (il fait le reste), ou driver .inf + port IP + imprimante.
     for r in &recs {
         let (nom, f) = (g(r, "Nom"), g(r, "Inf"));
         if let Some((_, Err(e))) = fichiers.iter().find(|(x, _)| x.eq_ignore_ascii_case(&f)) {
             journal.push(format!("ERREUR|{nom}|driver : {e}"));
             continue;
         }
-        let driver = if f.to_lowercase().ends_with(".exe") {
-            match imp::choisir_driver(&g(r, "Driver"), &installes) {
-                Some(d) => d.clone(),
-                None => { journal.push(format!("ERREUR|{nom}|aucun driver « {} » installe apres l'installeur", g(r, "Driver"))); continue; }
-            }
-        } else { g(r, "Driver") };
+        if f.to_lowercase().ends_with(".exe") {
+            journal.push(format!("OK|{nom}|installeur lance ({f}) ; IP de l'ancien poste : {}", g(r, "Adresse")));
+            continue;
+        }
+        let driver = g(r, "Driver");
         let script = script_imprimante(&nom, &driver, &g(r, "Adresse"), g(r, "PortTCP").parse().unwrap_or(9100), &g(r, "Protocole"), &g(r, "File"));
         let (_, out) = sys::run(&ps_exe.to_string_lossy(), &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
         let sortie_ps = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
@@ -336,7 +328,8 @@ pub fn installer_eleve(plan: &Path, sortie: &Path) {
         else if let Some(i) = sortie_ps.find("MIGHELPER-ERREUR") { journal.push(format!("ERREUR|{nom}|{}", sortie_ps[i + 16..].trim())); }
         else { journal.push(format!("ERREUR|{nom}|{}", if sortie_ps.is_empty() { "aucune reponse de PowerShell".to_string() } else { sortie_ps })); }
     }
-    let _ = std::fs::remove_dir_all(&dest);
+    // un installeur lance tourne encore depuis ce dossier : on le laisse
+    if !installeur_lance { let _ = std::fs::remove_dir_all(&dest); }
     let _ = std::fs::write(sortie, journal.join("\n"));
     std::thread::sleep(Duration::from_millis(100));
 }
