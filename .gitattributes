@@ -1,0 +1,3 @@
+# Drivers : octets conserves tels quels (une conversion des fins de ligne invaliderait
+# la signature .cat des .inf).
+drivers/** -text -diff
