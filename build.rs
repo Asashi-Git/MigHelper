@@ -22,7 +22,7 @@ fn paquet_drivers(racine: &Path, sortie: &Path) {
     let base = racine.join("drivers").join("imprimantes");
     let mut entrees = Vec::new();
     for f in liste {
-        let rel = f.strip_prefix(&base).unwrap().to_string_lossy().replace('\', "/");
+        let rel = f.strip_prefix(&base).unwrap().to_string_lossy().replace('\\', "/");
         // le catalogue est integre a part (include_str!)
         if !rel.contains('/') && (rel.eq_ignore_ascii_case("catalogue.txt") || rel.to_lowercase().starts_with("lisezmoi")) { continue; }
         let data = std::fs::read(&f).unwrap_or_else(|e| panic!("lecture {} : {e}", f.display()));
