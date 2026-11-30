@@ -9,6 +9,8 @@ use mighelper_core::{model::Node, netscape, rdp, text};
 
 /// Portail d'entreprise ouvert quand des .rdp existent (app Intune par defaut).
 const PORTAIL: &str = "companyportal:";
+/// Seul navigateur installe apres migration : cible des mots de passe et des favoris.
+const NAVIGATEUR_CIBLE: &str = "Edge";
 
 /// Dossiers de sauvegarde candidats (Bureau, profil, Telechargements, dossier de l'exe).
 pub fn candidats() -> Vec<PathBuf> {
@@ -36,10 +38,16 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     let fav_dir = root.join("Favoris");
     let pwd_dir = root.join("MotsDePasse");
     let cred_dir = root.join("Identifiants");
-    let installes = browsers::installed();
+    // Apres migration, seul Edge est installe : mots de passe et favoris ne sont restaures que dans Edge
+    // (les favoris de TOUS les anciens navigateurs y sont fusionnes).
+    let installes: Vec<browsers::Nav> = browsers::installed().into_iter().filter(|n| n.nom == NAVIGATEUR_CIBLE).collect();
     ctx.log(&format!("=== MIGHELPER RESTAURATION - session '{}' - {} ===", env("USERNAME"), sys::now()));
     ctx.log(&format!("Source  : {}", root.display()));
-    ctx.log(&format!("Cible   : navigateurs installes = {}", if installes.is_empty() { "aucun".into() } else { installes.iter().map(|n| n.nom).collect::<Vec<_>>().join(", ") }));
+    if installes.is_empty() {
+        ctx.log(&format!("ATTENTION: {NAVIGATEUR_CIBLE} introuvable : mots de passe et favoris a importer a la main (fichiers de la sauvegarde)."));
+    } else {
+        ctx.log(&format!("Cible   : {NAVIGATEUR_CIBLE} (seul navigateur restaure)"));
+    }
 
     // R0. Apparence : theme Glow + ecran de verrouillage sombre
     ctx.step("1/7 Theme Glow et ecran de verrouillage");
@@ -52,7 +60,7 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
         ctx.log("INFO    : aucun CSV de mots de passe a importer");
     } else {
         let liste = csv.iter().map(|p| format!("    {}", p.display())).collect::<Vec<_>>().join("\n");
-        ctx.log(&format!("Fichiers CSV a importer dans CHAQUE navigateur : {}", csv.iter().map(|p| file_name(p)).collect::<Vec<_>>().join(", ")));
+        ctx.log(&format!("Fichiers CSV a importer dans {NAVIGATEUR_CIBLE} : {}", csv.iter().map(|p| file_name(p)).collect::<Vec<_>>().join(", ")));
         for n in installes.iter().filter(|n| n.exe.is_some()) {
             ctx.log(&format!(">> {} : ouverture de la page des mots de passe", n.nom));
             browsers::open_passwords(n);
@@ -211,20 +219,16 @@ fn favoris(ctx: &mut Ctx, fav_dir: &Path, root: &Path, date: &str, installes: &[
     let merged_html = rest.join(format!("favoris_fusionnes_{date}.html"));
     if let Err(e) = std::fs::write(&merged_html, netscape::to_html(&merged)) { ctx.err(&format!("ecriture {} -> {e}", merged_html.display())); }
 
-    browsers::close_all(ctx, "pour ecrire les favoris (derniere etape)");
-    ctx.log(&format!("Favoris fusionnes ({} source(s)) -> ecriture dans chaque navigateur Chromium", merged.len()));
-    for n in installes.iter().filter(|n| n.chromium) { browsers::write_chromium_bookmarks(ctx, n, &merged); }
-    ctx.log("ATTENTION: l'application ne rouvre PAS les navigateurs Chromium apres cette ecriture ;");
-    ctx.log("           au prochain lancement par l'utilisateur, les favoris seront charges proprement.");
-    ctx.log("ATTENTION: si un navigateur est connecte a un compte avec SYNCHRO (ex. Chrome/Google),");
-    ctx.log("           la synchro peut ecraser les favoris locaux -> import manuel du fichier fusionne.");
-
-    if let Some(ff) = installes.iter().find(|n| !n.chromium) {
-        if let Some(exe) = &ff.exe { sys::spawn(exe, &[]); }
-        sys::info("Favoris Firefox", &format!(
-            "Import des favoris dans Firefox :\n\n 1) Ouvrez la bibliotheque : Ctrl+Maj+O\n 2) Cliquez 'Importation et sauvegarde'\n 3) 'Importer des marque-pages au format HTML...'\n 4) Selectionnez ce fichier :\n    {}\n\nCliquez OK quand l'import est fait (ou pour ignorer).",
-            merged_html.display()));
-        ctx.log(&format!("INFO    : import Firefox assiste propose (fichier : {})", merged_html.display()));
+    if installes.is_empty() {
+        ctx.log(&format!("A VERIFIER: {NAVIGATEUR_CIBLE} introuvable : importez a la main le fichier {}", merged_html.display()));
+        return;
     }
-    ctx.log(&format!("INFO    : secours universel - importez ce fichier dans n'importe quel navigateur si besoin : {}", merged_html.display()));
+    browsers::close_all(ctx, "pour ecrire les favoris (derniere etape)");
+    ctx.log(&format!("Favoris fusionnes ({} source(s)) -> ecriture dans {NAVIGATEUR_CIBLE}", merged.len()));
+    for n in installes.iter().filter(|n| n.chromium) { browsers::write_chromium_bookmarks(ctx, n, &merged); }
+    ctx.log(&format!("ATTENTION: l'application ne rouvre PAS {NAVIGATEUR_CIBLE} apres cette ecriture ;"));
+    ctx.log("           au prochain lancement par l'utilisateur, les favoris seront charges proprement.");
+    ctx.log(&format!("ATTENTION: si {NAVIGATEUR_CIBLE} est connecte a un compte avec SYNCHRO, la synchro peut"));
+    ctx.log("           ecraser les favoris locaux -> import manuel du fichier fusionne.");
+    ctx.log(&format!("INFO    : secours - fichier a importer a la main si besoin : {}", merged_html.display()));
 }
