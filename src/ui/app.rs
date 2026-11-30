@@ -182,7 +182,7 @@ fn draw(a: &App, c: &Canvas) {
     draw_card(c, a, Act::Save, CARD1_COL, "1", "SAUVEGARDER", "pré-migration",
         ["ce poste  →  dossier de sauvegarde", "favoris · mots de passe · identifiants", "lecteurs · imprimantes · messagerie · rdp"]);
     draw_card(c, a, Act::Restore, CARD2_COL, "2", "RESTAURER", "post-migration",
-        ["dossier de sauvegarde  →  ce poste", "mots de passe · identifiants · lecteurs", "favoris fusionnés dans chaque navigateur"]);
+        ["dossier de sauvegarde  →  ce poste", "identifiants · lecteurs · thème · Sophos", "mots de passe · favoris fusionnés → Edge"]);
 
     // Ligne d'etat + progression
     let spin = ["|", "/", "-", "\\"][a.spin % 4];

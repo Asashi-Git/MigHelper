@@ -18,7 +18,8 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   de l'exe, sinon selection manuelle), applique le theme Windows 11 **Glow** et une image sombre
   sur l'ecran de verrouillage, puis mots de passe / identifiants (assistes), lecteurs
   reseau (`net use`), liste des imprimantes, **Sophos Connect SSO** si necessaire, et en dernier les
-  favoris fusionnes ecrits dans chaque profil Chromium (+ import assiste Firefox).
+  favoris de tous les anciens navigateurs fusionnes et ecrits dans **Edge** (seul navigateur
+  installe apres migration : mots de passe et favoris ne sont restaures que dans Edge).
   Sophos Connect SSO est demande (portail d'entreprise ouvert) : toujours pour les sessions
   `direction@`, `directrice@`, `directeur@` (portables) ; sinon seulement si l'utilisateur avait
   des `.rdp` **et** que `10.10.10.26` ne repond pas au ping.
