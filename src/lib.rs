@@ -14,3 +14,4 @@ pub mod version;
 pub mod autobackup;
 pub mod imprimantes;
 pub mod pack;
+pub mod reseau;

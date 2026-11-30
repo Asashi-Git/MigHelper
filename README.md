@@ -17,12 +17,16 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
 - **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
   de l'exe, sinon selection manuelle), applique le theme Windows 11 **Glow** et une image sombre
   sur l'ecran de verrouillage, puis mots de passe / identifiants (assistes), lecteurs
-  reseau (`net use`), liste des imprimantes, **Sophos Connect SSO** si necessaire, et en dernier les
+  reseau (optionnel, avec la nouvelle adresse du NAS), imprimantes, **Sophos Connect SSO** si necessaire, et en dernier les
   favoris de tous les anciens navigateurs fusionnes et ecrits dans **Edge** (seul navigateur
   installe apres migration : mots de passe et favoris ne sont restaures que dans Edge).
   Sophos Connect SSO est demande (portail d'entreprise ouvert) : toujours pour les sessions
   `direction@`, `directrice@`, `directeur@` (portables) ; sinon seulement si l'utilisateur avait
   des `.rdp` **et** que `10.10.10.26` ne repond pas au ping.
+- **Lecteurs reseau** (restauration, optionnel) : MigHelper demande s'il faut les remonter, puis la
+  **nouvelle adresse du NAS** (pre-remplie avec l'ancienne, un champ par serveur), affiche le recapitulatif
+  `Z: \\ancienne\Partage -> \\nouvelle\Partage`, monte les lecteurs (`net use /persistent:yes`). En cas
+  d'echec : reessayer, ou "Ouvrir le NAS" pour saisir ses identifiants dans Windows.
 - **Imprimantes** : la sauvegarde note le modele, le driver et l'**adresse IP** de chaque imprimante. A la
   restauration : imprimantes de serveur (`\\serveur\imprimante`) reconnectees ; imprimantes IP dont le
   modele est au **catalogue** installees automatiquement (driver integre a l'exe, MigHelper relance en
