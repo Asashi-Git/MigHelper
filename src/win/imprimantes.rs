@@ -153,7 +153,7 @@ fn installer(ctx: &mut Ctx, plan: &[Vec<String>], manuel: &mut Vec<String>) {
         "{} imprimante(s) a installer automatiquement :\n{liste}\n\nL'installation des drivers demande les droits administrateur.\nUne invite Windows va s'ouvrir : saisissez le compte .\\{COMPTE_ADMIN} et son mot de passe.{}",
         plan.len(),
         if plan.iter().any(|p| p[2].to_lowercase().ends_with(".exe")) {
-            "\n\nL'installeur du fabricant s'ouvre ensuite : deroulez-le (adresse IP a saisir).\nMigHelper continue sans l'attendre."
+            "\n\nUn seul mot de passe pour toutes les imprimantes. Les installeurs du fabricant\ns'ouvrent ensuite l'un apres l'autre (le suivant quand le precedent est ferme) :\nderoulez-les (adresse IP a saisir). MigHelper continue la restauration pendant ce temps."
         } else { "" }), Kind::Ask, &["Installer", "Passer"], 1);
     let a_la_main = |manuel: &mut Vec<String>, raison: &str| for p in plan { manuel.push(format!("{}  ->  {raison}", p[0])); };
     if choix != 0 { a_la_main(manuel, "installation automatique passee"); return; }
@@ -170,7 +170,7 @@ fn installer(ctx: &mut Ctx, plan: &[Vec<String>], manuel: &mut Vec<String>) {
     ctx.log(&format!("Imprimantes : installation de {} imprimante(s) avec le compte {COMPTE_ADMIN}...", plan.len()));
     let exe = std::env::current_exe().unwrap_or_default();
     let params = format!("{ARG_INSTALLER} \"{}\" --sortie \"{}\"", fplan.display(), fjournal.display());
-    match lancer_eleve(&exe, &params) {
+    match lancer_eleve(&exe, &params, &fjournal) {
         Ok(()) => {}
         Err(e) => {
             ctx.log(&format!("ATTENTION: installation des imprimantes non lancee : {e}"));
@@ -198,8 +198,11 @@ fn installer(ctx: &mut Ctx, plan: &[Vec<String>], manuel: &mut Vec<String>) {
     }
 }
 
-/// ShellExecute "runas" (invite UAC : identifiants localadmin) puis attente de la fin (15 min max).
-fn lancer_eleve(exe: &Path, params: &str) -> Result<(), String> {
+/// ShellExecute "runas" (invite UAC : identifiants localadmin, saisis UNE fois pour toutes les
+/// imprimantes) puis attente du journal (ou de la fin du processus, 15 min max). Le processus
+/// administrateur ecrit le journal avant de derouler les installeurs du fabricant : la
+/// restauration continue pendant que le technicien les deroule.
+fn lancer_eleve(exe: &Path, params: &str, journal: &Path) -> Result<(), String> {
     let (f, p, v) = (wide(&exe.to_string_lossy()), wide(params), wide("runas"));
     unsafe {
         let mut sei: SHELLEXECUTEINFOW = std::mem::zeroed();
@@ -216,11 +219,16 @@ fn lancer_eleve(exe: &Path, params: &str) -> Result<(), String> {
             return Err(format!("{} (code {e})", std::io::Error::from_raw_os_error(e as i32)));
         }
         if sei.hProcess.is_null() { return Err("processus administrateur introuvable".into()); }
-        let r = WaitForSingleObject(sei.hProcess, 15 * 60 * 1000);
+        let debut = std::time::Instant::now();
+        let mut fini = false;
+        while debut.elapsed() < Duration::from_secs(15 * 60) {
+            if WaitForSingleObject(sei.hProcess, 500) == WAIT_OBJECT_0 { fini = true; break; }
+            if journal.is_file() { fini = true; break; }
+        }
         let mut code = 0u32;
         GetExitCodeProcess(sei.hProcess, &mut code);
         CloseHandle(sei.hProcess);
-        if r != WAIT_OBJECT_0 { return Err("installation trop longue (plus de 15 minutes)".into()); }
+        if !fini { return Err("installation trop longue (plus de 15 minutes)".into()); }
         Ok(())
     }
 }
@@ -253,13 +261,12 @@ fn ajouter_inf(f: &Path) -> Result<(), String> {
     else { Err(format!("pnputil code {code} : {}", out.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or(""))) }
 }
 
-/// Lance l'installeur du fabricant (avec les droits de ce processus : localadmin) SANS l'attendre :
-/// le technicien le deroule (adresse IP comprise), MigHelper passe a la suite.
-fn lancer_installeur(exe: &Path) -> Result<(), String> {
-    let nom = exe.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+/// Lance l'installeur du fabricant (avec les droits de ce processus : localadmin) et attend qu'il
+/// soit ferme, pour que le suivant ne s'ouvre qu'ensuite. Le technicien le deroule (IP comprise).
+fn derouler_installeur(exe: &Path) {
     let mut cmd = std::process::Command::new(exe);
     if let Some(d) = exe.parent() { cmd.current_dir(d); }
-    cmd.spawn().map(|_| ()).map_err(|e| format!("lancement de {nom} impossible ({e})"))
+    let _ = cmd.status();
 }
 
 fn script_imprimante(nom: &str, driver: &str, adr: &str, num: u32, protocole: &str, file: &str) -> String {
@@ -295,19 +302,20 @@ pub fn installer_eleve(plan: &Path, sortie: &Path) {
     let ps_exe = PathBuf::from(env("SystemRoot")).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
     let g = |r: &std::collections::HashMap<String, String>, k: &str| r.get(k).cloned().unwrap_or_default();
 
-    // 1. Chaque driver une seule fois : .inf ajoute au magasin, ou installeur du fabricant lance.
+    // 1. Chaque driver une seule fois : .inf ajoute au magasin ; installeur du fabricant extrait
+    //    (lance a l'etape 3, les uns apres les autres).
     let mut fichiers: Vec<(String, Result<(), String>)> = Vec::new();
-    let mut installeur_lance = false;
+    let mut installeurs: Vec<PathBuf> = Vec::new();
     for r in &recs {
         let f = g(r, "Inf");
         if fichiers.iter().any(|(x, _)| x.eq_ignore_ascii_case(&f)) { continue; }
         let exe = f.to_lowercase().ends_with(".exe");
-        let res = extraire(&paquet, &f, &dest).and_then(|p| if exe { lancer_installeur(&p) } else { ajouter_inf(&p) });
-        if exe && res.is_ok() { installeur_lance = true; }
+        let res = extraire(&paquet, &f, &dest).and_then(|p| if exe { installeurs.push(p); Ok(()) } else { ajouter_inf(&p) });
         fichiers.push((f, res));
     }
+    let n_inst = installeurs.len();
 
-    // 2. Chaque imprimante : installeur lance (il fait le reste), ou driver .inf + port IP + imprimante.
+    // 2. Chaque imprimante : installeur (il fait le reste), ou driver .inf + port IP + imprimante.
     for r in &recs {
         let (nom, f) = (g(r, "Nom"), g(r, "Inf"));
         if let Some((_, Err(e))) = fichiers.iter().find(|(x, _)| x.eq_ignore_ascii_case(&f)) {
@@ -315,7 +323,8 @@ pub fn installer_eleve(plan: &Path, sortie: &Path) {
             continue;
         }
         if f.to_lowercase().ends_with(".exe") {
-            journal.push(format!("OK|{nom}|installeur lance ({f}) ; IP de l'ancien poste : {}", g(r, "Adresse")));
+            let rang = installeurs.iter().position(|p| p.to_string_lossy().replace('\\', "/").to_lowercase().ends_with(&f.to_lowercase())).map(|i| i + 1).unwrap_or(0);
+            journal.push(format!("OK|{nom}|installeur {rang}/{n_inst} ({f}) ouvert a la suite ; IP de l'ancien poste : {}", g(r, "Adresse")));
             continue;
         }
         let driver = g(r, "Driver");
@@ -328,9 +337,14 @@ pub fn installer_eleve(plan: &Path, sortie: &Path) {
         else if let Some(i) = sortie_ps.find("MIGHELPER-ERREUR") { journal.push(format!("ERREUR|{nom}|{}", sortie_ps[i + 16..].trim())); }
         else { journal.push(format!("ERREUR|{nom}|{}", if sortie_ps.is_empty() { "aucune reponse de PowerShell".to_string() } else { sortie_ps })); }
     }
-    // un installeur lance tourne encore depuis ce dossier : on le laisse
-    if !installeur_lance { let _ = std::fs::remove_dir_all(&dest); }
-    let _ = std::fs::write(sortie, journal.join("\n"));
+    // Journal ecrit (d'un coup : fichier temporaire puis renommage) AVANT les installeurs :
+    // la restauration reprend aussitot, pendant que le technicien deroule les installeurs.
+    let tmp = sortie.with_extension("tmp");
+    if std::fs::write(&tmp, journal.join("\n")).is_ok() { let _ = std::fs::rename(&tmp, sortie); }
+
+    // 3. Installeurs du fabricant, les uns apres les autres (un seul mot de passe localadmin).
+    for p in &installeurs { derouler_installeur(p); }
+    let _ = std::fs::remove_dir_all(&dest);
     std::thread::sleep(Duration::from_millis(100));
 }
 

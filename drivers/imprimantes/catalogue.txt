@@ -8,7 +8,8 @@
 #   mettre les motifs precis avant les motifs larges.
 # - fichier : chemin relatif a ce dossier, au choix
 #     * un .exe : installeur du fabricant. MigHelper le LANCE avec les droits localadmin puis
-#       passe a la suite : l'installeur fait tout le reste (le technicien saisit l'IP).
+#       passe a la suite : l'installeur fait tout le reste (le technicien saisit l'IP). Plusieurs
+#       installeurs s'ouvrent l'un apres l'autre, avec un seul mot de passe localadmin.
 #       "driver" n'est alors qu'une indication (non utilisee).
 #     * un .inf : driver ajoute directement ; "driver" = nom exact ecrit dans le .inf ;
 #       MigHelper cree l'imprimante (nom + IP de l'ancien poste).
