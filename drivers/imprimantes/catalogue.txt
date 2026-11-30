@@ -2,12 +2,16 @@
 # Tout ce dossier (drivers/imprimantes) est integre a MigHelper.exe a la compilation.
 #
 # Une ligne par modele :
-#     motif ; nom exact du driver (tel qu'ecrit dans le .inf) ; chemin du .inf
+#     motif ; driver ; fichier
 # - motif : compare (jokers *, sans tenir compte des majuscules) au nom du DRIVER de
 #   l'imprimante sur l'ancien poste, puis a son NOM. La premiere ligne qui correspond gagne :
 #   mettre les motifs precis avant les motifs larges.
-# - chemin du .inf : relatif a ce dossier ; le dossier du .inf est installe en entier.
-#
-# Exemples (a activer quand les drivers seront ajoutes) :
-# *MX-3051* ; SHARP MX-3051 PCL6 ; Sharp-MX\su0emfra.inf
-# HP*       ; HP Universal Printing PCL 6 ; HP-UPD\hpcu270u.inf
+# - fichier : chemin relatif a ce dossier, au choix
+#     * un .inf : driver ajoute directement ; "driver" = nom exact ecrit dans le .inf ;
+#     * un .exe : installeur du fabricant, lance avec les droits localadmin (le technicien le
+#       deroule) ; "driver" = motif(s) du nom de driver qu'il installe, separes par |, par ordre
+#       de preference. MigHelper cree ensuite l'imprimante (nom + adresse IP de l'ancien poste)
+#       si l'installeur ne l'a pas deja fait.
+
+# SHARP MX-3051 : installeur Sharp (PCL6 / PS, 64 bits)
+*MX-3051* ; *MX-3051*PCL6*|*MX-3051*|SHARP*PCL6* ; SH_D20_PCL6_PS_2203a_EnglishUS_64bit.exe

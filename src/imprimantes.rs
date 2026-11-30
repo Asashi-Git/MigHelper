@@ -1,9 +1,13 @@
 //! Imprimantes : catalogue "modele -> driver" et regles de reinstallation.
 //!
 //! Catalogue (drivers/imprimantes/catalogue.txt, integre a l'exe), une ligne par modele :
-//!     motif ; nom exact du driver (dans le .inf) ; chemin du .inf (relatif a drivers/imprimantes)
-//! Le motif (jokers `*`, sans casse) est compare au nom du DRIVER de l'ancienne imprimante,
-//! puis a son NOM. La premiere ligne qui correspond gagne. Lignes vides et `#` ignorees.
+//!     motif ; driver ; fichier (relatif a drivers/imprimantes)
+//! - motif (jokers `*`, sans casse) : compare au nom du DRIVER de l'ancienne imprimante, puis a
+//!   son NOM. La premiere ligne qui correspond gagne. Lignes vides et `#` ignorees.
+//! - fichier `.inf` : driver ajoute directement ; `driver` = nom exact ecrit dans le .inf.
+//! - fichier `.exe` : installeur du fabricant, lance (avec les droits administrateur) ; `driver` =
+//!   motif(s) du nom de driver qu'il installe, separes par `|`, par ordre de preference
+//!   (ex. `*MX-3051*PCL6*|*MX-3051*`).
 
 use crate::text::wildcard;
 
@@ -12,6 +16,17 @@ pub struct Entree {
     pub motif: String,
     pub driver: String,
     pub inf: String,
+}
+
+impl Entree {
+    /// Installeur du fabricant (.exe) plutot qu'un driver .inf.
+    pub fn est_installeur(&self) -> bool { self.inf.to_lowercase().ends_with(".exe") }
+}
+
+/// Nom de driver installe correspondant a `motifs` ("a|b", par ordre de preference).
+pub fn choisir_driver<'a>(motifs: &str, installes: &'a [String]) -> Option<&'a String> {
+    motifs.split('|').map(str::trim).filter(|m| !m.is_empty())
+        .find_map(|m| installes.iter().find(|d| wildcard(m, d.trim())))
 }
 
 pub fn lire_catalogue(txt: &str) -> Vec<Entree> {
@@ -86,6 +101,16 @@ mod tests {
         assert_eq!(trouver(&c, "sharp mx-3051 ps", "x").map(|e| e.motif.as_str()), Some("*MX-3051*"));
         assert_eq!(trouver(&c, "Pilote inconnu", "HP LaserJet Accueil").map(|e| e.motif.as_str()), Some("HP*"));
         assert!(trouver(&c, "Canon iR", "Canon").is_none());
+    }
+    #[test]
+    fn installeurs() {
+        let c = lire_catalogue("*MX-3051* ; *MX-3051*PCL6*|*MX-3051* ; SH_D20.exe\n");
+        assert!(c[0].est_installeur());
+        let installes: Vec<String> = vec!["Microsoft Print To PDF".into(), "SHARP MX-3051 PS".into(), "SHARP MX-3051 PCL6".into()];
+        assert_eq!(choisir_driver(&c[0].driver, &installes).map(String::as_str), Some("SHARP MX-3051 PCL6"));
+        assert_eq!(choisir_driver("*MX-3051*PCL6*|*MX-3051*", &installes[..2]).map(String::as_str), Some("SHARP MX-3051 PS"));
+        assert_eq!(choisir_driver("SHARP MX-3051 PCL6", &installes).map(String::as_str), Some("SHARP MX-3051 PCL6"));
+        assert!(choisir_driver("*MX-4071*", &installes).is_none());
     }
     #[test]
     fn virtuelles() {
