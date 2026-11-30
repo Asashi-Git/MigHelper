@@ -23,6 +23,14 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   Sophos Connect SSO est demande (portail d'entreprise ouvert) : toujours pour les sessions
   `direction@`, `directrice@`, `directeur@` (portables) ; sinon seulement si l'utilisateur avait
   des `.rdp` **et** que `10.10.10.26` ne repond pas au ping.
+- **Imprimantes** : la sauvegarde note le modele, le driver et l'**adresse IP** de chaque imprimante. A la
+  restauration : imprimantes de serveur (`\\serveur\imprimante`) reconnectees ; imprimantes IP dont le
+  modele est au **catalogue** installees automatiquement (driver integre a l'exe, MigHelper relance en
+  administrateur : le technicien saisit `.\localadmin` dans l'invite Windows) ; imprimante par defaut
+  remise ; le reste est liste "A FAIRE" dans le journal.
+  **Ajouter un modele** : deposer le dossier du driver (avec son `.inf`) dans `drivers/imprimantes/`,
+  ajouter une ligne `motif ; nom du driver ; chemin du .inf` dans `drivers/imprimantes/catalogue.txt`,
+  augmenter la version et pousser : les drivers sont integres (compresses) dans `MigHelper.exe`.
 - **Messagerie** : `Messagerie_<date>.txt` separe les **adresses des comptes** (fiables : session
   Windows, comptes Office / OneDrive, comptes des profils Outlook, identites Thunderbird) des **autres
   adresses trouvees** (a verifier : fichiers de configuration du nouveau Outlook, eM Client...), avec la

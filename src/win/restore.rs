@@ -109,23 +109,10 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
         None => ctx.log("INFO    : pas de lecteurs reseau a restaurer"),
     }
 
-    // R4. Imprimantes (liste seulement)
-    ctx.step("5/7 Imprimantes a reinstaller");
-    match read_text(&root.join("_restauration").join("imprimantes.csv")) {
-        Some(s) => {
-            let imps = text::csv_records(&s);
-            if imps.is_empty() { ctx.log("INFO    : aucune imprimante a signaler"); }
-            for ip in &imps {
-                let g = |k: &str| ip.get(k).cloned().unwrap_or_default();
-                let modele = if g("DriverName").is_empty() { "(modele inconnu)".into() } else { g("DriverName") };
-                let port = if g("PortName").is_empty() { String::new() } else { format!("  [port: {}]", g("PortName")) };
-                let def = if g("ParDefaut").eq_ignore_ascii_case("true") { "  (par defaut)" } else { "" };
-                ctx.log(&format!("  - {}  ->  {modele}{port}{def}", g("Name")));
-            }
-            if !imps.is_empty() { ctx.log(&format!("Total : {} imprimante(s) a reinstaller manuellement.", imps.len())); }
-        }
-        None => ctx.log("INFO    : pas de donnees imprimantes dans la sauvegarde"),
-    }
+    // R4. Imprimantes : modeles du catalogue installes automatiquement (localadmin), le reste liste
+    ctx.step("5/7 Imprimantes");
+    ctx.log(&format!("Imprimantes : {} modele(s) connu(s) de l'application", super::imprimantes::nb_modeles()));
+    super::imprimantes::restaurer(ctx, &root);
 
     // R5. RDP / poste de direction -> Sophos Connect SSO (portail d'entreprise)
     ctx.step("6/7 Connexions RDP et Sophos Connect SSO");
