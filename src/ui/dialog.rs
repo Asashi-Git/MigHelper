@@ -52,7 +52,13 @@ struct Dlg {
     result: Option<usize>,
     owner: HWND,
     fonts: Fonts,
+    /// Champ de saisie (dialogue `saisir`) : texte en cours et ligne d'affichage.
+    input: Option<String>,
+    input_row: i32,
 }
+
+/// Longueur maximale du champ de saisie.
+const INPUT_MAX: usize = 70;
 
 impl Dlg {
     fn hit(&self, x: i32, y: i32) -> Option<usize> {
@@ -119,13 +125,24 @@ fn draw(d: &Dlg, c: &Canvas) {
     for (i, (l, col)) in d.lines.iter().enumerate() {
         c.text(3, 2 + i as i32, l, *col);
     }
+    if let Some(t) = &d.input {
+        // champ : fond PANEL, texte (fin visible si trop long) et curseur
+        c.fill(3, d.input_row, TEXT_W as i32, 1, theme::PANEL);
+        c.text(3, d.input_row, "›", theme::ACCENT);
+        let visible = TEXT_W - 4;
+        let n = t.chars().count();
+        let vu: String = if n > visible { t.chars().skip(n - visible).collect() } else { t.clone() };
+        c.bold(5, d.input_row, &vu, theme::BRIGHT);
+        c.text(5 + vu.chars().count() as i32, d.input_row, "█", theme::ACCENT);
+    }
     for (i, b) in d.buttons.iter().enumerate() {
         let active = d.hover == Some(i) || (d.hover.is_none() && d.focus == i);
         if active { c.fill(b.1, d.btn_row, b.2, 1, theme::PANEL); }
         let label = format!("[ {} ]", b.0);
         if active { c.bold(b.1, d.btn_row, &label, theme::ACCENT); } else { c.text(b.1, d.btn_row, &label, theme::DIM); }
     }
-    let hint = if d.yes_no { " entree = valider · o / n · echap = non " }
+    let hint = if d.input.is_some() { " entree = valider · echap = annuler " }
+        else if d.yes_no { " entree = valider · o / n · echap = non " }
         else if d.buttons.len() > 1 { " fleches = choisir · entree = valider " }
         else { " entree = ok " };
     let hint = hint.trim();
@@ -186,7 +203,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_CHAR => {
-            if d.yes_no {
+            if let Some(t) = d.input.as_mut() {
+                match char::from_u32(wp as u32) {
+                    Some('\u{8}') => { t.pop(); }
+                    Some(ch) if !ch.is_control() && t.chars().count() < INPUT_MAX => t.push(ch),
+                    _ => {}
+                }
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            } else if d.yes_no {
                 match char::from_u32(wp as u32).map(|c| c.to_ascii_lowercase()) {
                     Some('o') | Some('y') => finish(hwnd, d, 0),
                     Some('n') => finish(hwnd, d, 1),
@@ -203,17 +227,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 /// Affiche un dialogue modal. Renvoie true pour "OK"/"Oui", false pour "Non".
 pub fn show(title: &str, text: &str, kind: Kind) -> bool {
-    if kind == Kind::Ask { choose_ex(title, text, kind, &["  Oui  ", "  Non  "], 1, true) == 0 }
-    else { choose_ex(title, text, kind, &["   OK   "], 0, false); true }
+    if kind == Kind::Ask { choose_ex(title, text, kind, &["  Oui  ", "  Non  "], 1, true, None).0 == 0 }
+    else { choose_ex(title, text, kind, &["   OK   "], 0, false, None); true }
 }
 
 /// Dialogue modal a boutons libres. Renvoie l'indice du bouton choisi
 /// (`cancel` pour Echap / fermeture). Le premier bouton a le focus.
 pub fn choose(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize) -> usize {
-    choose_ex(title, text, kind, labels, cancel, false)
+    choose_ex(title, text, kind, labels, cancel, false, None).0
 }
 
-fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize, yes_no: bool) -> usize {
+/// Dialogue de saisie d'une ligne de texte (pre-remplie avec `initial`).
+/// Renvoie Some(texte) sur "Valider" / Entree, None sur "Annuler" / Echap.
+pub fn saisir(title: &str, text: &str, initial: &str) -> Option<String> {
+    choose_ex(title, text, Kind::Ask, &[" Valider ", " Annuler "], 1, false, Some(initial)).1
+}
+
+fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize, yes_no: bool, input: Option<&str>) -> (usize, Option<String>) {
     register();
     let labels: Vec<&str> = if labels.is_empty() { vec!["   OK   "] } else { labels.to_vec() };
     let cancel = cancel.min(labels.len() - 1);
@@ -226,8 +256,10 @@ fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize
     }
     if lines.len() > MAX_LINES { lines.truncate(MAX_LINES - 1); lines.push(("... (suite dans le journal)".into(), theme::DIM)); }
     let n = lines.len() as i32;
-    let rows = n + 6;
-    let btn_row = n + 3;
+    let extra = if input.is_some() { 2 } else { 0 };
+    let rows = n + 6 + extra;
+    let input_row = n + 3;
+    let btn_row = n + 3 + extra;
     let gap = 3;
     let total: i32 = labels.iter().map(|l| l.chars().count() as i32 + 4).sum::<i32>() + gap * (labels.len() as i32 - 1);
     let mut col = ((COLS - total) / 2).max(2);
@@ -251,6 +283,7 @@ fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize
 
     let st = Box::into_raw(Box::new(Dlg {
         title: title.to_string(), lines, kind, buttons, cancel, yes_no, btn_row, rows, focus: 0, hover: None, tracking: false, result: None, owner, fonts,
+        input: input.map(str::to_string), input_row,
     }));
     unsafe {
         if !owner.is_null() { EnableWindow(owner, 0); }
@@ -260,7 +293,7 @@ fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize
         if hwnd.is_null() {
             if !owner.is_null() { EnableWindow(owner, 1); }
             drop(Box::from_raw(st));
-            return cancel;
+            return (cancel, None);
         }
         dark_frame(hwnd, true);
         ShowWindow(hwnd, SW_SHOW);
@@ -275,6 +308,7 @@ fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize
         }
         if IsWindow(hwnd) != 0 { finish(hwnd, &mut *st, cancel); }
         let b = Box::from_raw(st);
-        b.result.unwrap_or(cancel)
+        let r = b.result.unwrap_or(cancel);
+        (r, if r == 0 { b.input.clone() } else { None })
     }
 }

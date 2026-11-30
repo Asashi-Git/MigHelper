@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use super::browsers;
 use super::sys::{self, env};
 use super::{file_name, files_with_ext, read_text, Ctx};
-use mighelper_core::{model::Node, netscape, rdp, text};
+use crate::ui::dialog::{self, Kind};
+use mighelper_core::{model::Node, netscape, rdp, reseau, text};
 
 /// Portail d'entreprise ouvert quand des .rdp existent (app Intune par defaut).
 const PORTAIL: &str = "companyportal:";
@@ -86,28 +87,7 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
 
     // R3. Lecteurs reseau (apres les identifiants)
     ctx.step("4/7 Lecteurs reseau");
-    let net_csv = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path())
-        .find(|p| { let n = file_name(p).to_lowercase(); n.starts_with("lecteursreseau_") && n.ends_with(".csv") });
-    match net_csv.and_then(|p| read_text(&p)) {
-        Some(s) => {
-            let (mut ok, mut ko) = (0, 0);
-            for r in text::csv_records(&s) {
-                let l = r.get("LocalPath").cloned().unwrap_or_default();
-                let rp = r.get("RemotePath").cloned().unwrap_or_default();
-                if l.is_empty() || rp.is_empty() { continue; }
-                let (code, out) = sys::run("net.exe", &["use", &l, &rp, "/persistent:yes"]);
-                if code == 0 { ok += 1; ctx.ok(&format!("lecteur {l} -> {rp}")); }
-                else {
-                    ko += 1;
-                    ctx.log(&format!("A VERIFIER: lecteur {l} -> {rp} non monte (IP du NAS changee ? identifiants ?)"));
-                    let detail = out.lines().map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
-                    if !detail.is_empty() { ctx.log(&format!("            {detail}")); }
-                }
-            }
-            ctx.log(&format!("Lecteurs reseau : {ok} monte(s), {ko} a verifier manuellement."));
-        }
-        None => ctx.log("INFO    : pas de lecteurs reseau a restaurer"),
-    }
+    lecteurs(ctx, &root);
 
     // R4. Imprimantes : modeles du catalogue installes automatiquement (localadmin), le reste liste
     ctx.step("5/7 Imprimantes");
@@ -130,6 +110,100 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     ctx.log("  - Verifiez favoris et mots de passe dans chaque navigateur apres un redemarrage.");
     sys::open_folder(&root);
     ctx.done(Some(root));
+}
+
+/// Lecteurs reseau (optionnel) : le technicien choisit de les remonter, saisit la nouvelle adresse
+/// du NAS (souvent changee pendant la migration), valide le recapitulatif ; echecs : reessai,
+/// ouverture du NAS dans l'Explorateur (saisie des identifiants), ou liste "a faire".
+fn lecteurs(ctx: &mut Ctx, root: &Path) {
+    let net_csv = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path())
+        .find(|p| { let n = file_name(p).to_lowercase(); n.starts_with("lecteursreseau_") && n.ends_with(".csv") });
+    let anciens: Vec<(String, String)> = net_csv.and_then(|p| read_text(&p)).map(|s| text::csv_records(&s)).unwrap_or_default().iter()
+        .map(|r| (r.get("LocalPath").cloned().unwrap_or_default().to_uppercase(), r.get("RemotePath").cloned().unwrap_or_default()))
+        .filter(|(l, rp)| !l.is_empty() && reseau::hote(rp).is_some())
+        .collect();
+    if anciens.is_empty() { ctx.log("INFO    : pas de lecteurs reseau a restaurer"); return; }
+    let liste = |v: &[(String, String)]| v.iter().map(|(l, rp)| format!("  {l}  {rp}")).collect::<Vec<_>>().join("\n");
+    for (l, rp) in &anciens { ctx.log(&format!("  ancien lecteur {l} -> {rp}")); }
+
+    if dialog::choose("Lecteurs reseau", &format!(
+        "L'ancien poste avait {} lecteur(s) reseau :\n{}\n\nRemonter les lecteurs reseau sur ce poste ?\n(l'adresse du NAS pourra etre changee a l'etape suivante)",
+        anciens.len(), liste(&anciens)), Kind::Ask, &["  Oui  ", "  Non  "], 1) != 0
+    {
+        ctx.log("INFO    : lecteurs reseau non remontes (choix du technicien).");
+        return;
+    }
+
+    // Nouvelle adresse de chaque serveur (en general un seul NAS), puis recapitulatif.
+    let chemins: Vec<String> = anciens.iter().map(|(_, rp)| rp.clone()).collect();
+    let mut adresses: Vec<(String, String)> = reseau::hotes(&chemins).into_iter().map(|h| (h.clone(), h)).collect();
+    let cibles = loop {
+        for (ancien, nouveau) in adresses.iter_mut() {
+            loop {
+                let Some(s) = dialog::saisir("Adresse du NAS", &format!(
+                    "Les lecteurs pointaient vers \\\\{ancien}\n\n» Saisissez la NOUVELLE adresse IP du NAS (ex. 192.168.1.20).\n» Gardez l'adresse affichee si elle n'a pas change."), nouveau)
+                else {
+                    ctx.log("INFO    : lecteurs reseau non remontes (saisie annulee).");
+                    return;
+                };
+                match reseau::adresse_saisie(&s) {
+                    Ok(a) => { *nouveau = a; break; }
+                    Err(e) => sys::warn("Adresse invalide", &e),
+                }
+            }
+        }
+        let cibles: Vec<(String, String)> = anciens.iter().map(|(l, rp)| {
+            let mut c = rp.clone();
+            for (a, n) in &adresses { c = reseau::changer_hote(&c, a, n); }
+            (l.clone(), c)
+        }).collect();
+        let recap = anciens.iter().zip(&cibles).map(|((l, a), (_, n))| if a == n { format!("  {l}  {n}") } else { format!("  {l}  {a}\n  »   {n}") }).collect::<Vec<_>>().join("\n");
+        match dialog::choose("Lecteurs reseau", &format!("Lecteurs a monter :\n{recap}"), Kind::Ask, &["Monter", "Modifier l'adresse", "Annuler"], 2) {
+            0 => break cibles,
+            1 => continue,
+            _ => { ctx.log("INFO    : lecteurs reseau non remontes (annule)."); return; }
+        }
+    };
+    for (a, n) in adresses.iter().filter(|(a, n)| !a.eq_ignore_ascii_case(n)) { ctx.log(&format!("NAS     : \\\\{a} -> \\\\{n}")); }
+
+    // Montage, avec reessai (identifiants du NAS a saisir dans l'Explorateur si besoin).
+    let mut restants = cibles;
+    let mut ok = 0;
+    loop {
+        let mut echecs: Vec<(String, String, String)> = Vec::new();
+        for (l, rp) in &restants {
+            let (code, out) = sys::run("net.exe", &["use", l, rp, "/persistent:yes"]);
+            if code == 0 { ok += 1; ctx.ok(&format!("lecteur {l} -> {rp}")); }
+            else {
+                let detail = out.lines().map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
+                echecs.push((l.clone(), rp.clone(), detail));
+            }
+        }
+        if echecs.is_empty() { break; }
+        let texte = echecs.iter().map(|(l, rp, d)| format!("[x] {l}  {rp}\n    {}", grid_court(d))).collect::<Vec<_>>().join("\n");
+        let serveurs = reseau::hotes(&echecs.iter().map(|e| e.1.clone()).collect::<Vec<_>>());
+        let choix = loop {
+            let c = dialog::choose("Lecteurs reseau", &format!(
+                "{} lecteur(s) non monte(s) :\n{texte}\n\nSouvent : identifiants du NAS a saisir (ceux enregistres pour l'ancienne adresse\nne servent pas pour la nouvelle).\n» « Ouvrir le NAS » : saisissez les identifiants dans la fenetre Windows et cochez\n  « Memoriser mes informations », puis « Reessayer ».",
+                echecs.len()), Kind::Warn, &["Reessayer", "Ouvrir le NAS", "Terminer"], 2);
+            if c == 1 { for s in &serveurs { sys::shell_open(&format!("\\\\{s}"), None); } continue; }
+            break c;
+        };
+        if choix == 0 { restants = echecs.into_iter().map(|(l, rp, _)| (l, rp)).collect(); continue; }
+        for (l, rp, d) in &echecs {
+            ctx.log(&format!("A VERIFIER: lecteur {l} -> {rp} non monte"));
+            if !d.is_empty() { ctx.log(&format!("            {d}")); }
+        }
+        ctx.log(&format!("Lecteurs reseau : {ok} monte(s), {} a monter manuellement.", echecs.len()));
+        return;
+    }
+    ctx.log(&format!("Lecteurs reseau : {ok} monte(s)."));
+}
+
+/// Message d'erreur de net use raccourci pour un dialogue.
+fn grid_court(s: &str) -> String {
+    let s = s.trim();
+    if s.chars().count() > 140 { format!("{}...", s.chars().take(140).collect::<String>()) } else if s.is_empty() { "erreur inconnue".into() } else { s.to_string() }
 }
 
 /// Noms de la session : nom court, UPN (whoami /upn) et nom de la session sauvegardee.
