@@ -4,6 +4,7 @@ pub mod apparence;
 pub mod autobackup;
 pub mod backup;
 pub mod browsers;
+pub mod imprimantes;
 pub mod mail;
 pub mod restore;
 pub mod sys;

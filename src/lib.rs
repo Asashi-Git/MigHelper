@@ -12,3 +12,5 @@ pub mod firefox;
 pub mod text;
 pub mod version;
 pub mod autobackup;
+pub mod imprimantes;
+pub mod pack;

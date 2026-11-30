@@ -1,0 +1,13 @@
+# Catalogue des imprimantes reinstallees automatiquement apres migration.
+# Tout ce dossier (drivers/imprimantes) est integre a MigHelper.exe a la compilation.
+#
+# Une ligne par modele :
+#     motif ; nom exact du driver (tel qu'ecrit dans le .inf) ; chemin du .inf
+# - motif : compare (jokers *, sans tenir compte des majuscules) au nom du DRIVER de
+#   l'imprimante sur l'ancien poste, puis a son NOM. La premiere ligne qui correspond gagne :
+#   mettre les motifs precis avant les motifs larges.
+# - chemin du .inf : relatif a ce dossier ; le dossier du .inf est installe en entier.
+#
+# Exemples (a activer quand les drivers seront ajoutes) :
+# *MX-3051* ; SHARP MX-3051 PCL6 ; Sharp-MX\su0emfra.inf
+# HP*       ; HP Universal Printing PCL 6 ; HP-UPD\hpcu270u.inf

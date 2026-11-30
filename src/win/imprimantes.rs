@@ -1,0 +1,301 @@
+//! Imprimantes : adresse des ports (sauvegarde) et reinstallation automatique (post-migration).
+//!
+//! Les drivers sont integres a l'exe (dossier drivers/imprimantes du depot, voir build.rs) avec le
+//! catalogue "modele -> driver". A la restauration :
+//! - imprimantes partagees par un serveur (\\serveur\imprimante) : reconnectees dans la session ;
+//! - imprimantes IP dont le modele est au catalogue : installees par MigHelper relance avec les
+//!   droits administrateur (compte .\localadmin, saisi par le technicien dans l'invite Windows) ;
+//! - le reste est liste "a installer a la main".
+//! L'imprimante par defaut est remise ensuite dans la session de l'utilisateur.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_OBJECT_0};
+use windows_sys::Win32::Graphics::Printing::{AddPrinterConnectionW, SetDefaultPrinterW};
+use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE};
+use winreg::RegKey;
+
+use super::sys::{self, env, wide};
+use super::{read_text, Ctx};
+use crate::ui::dialog::{self, Kind};
+use mighelper_core::imprimantes::{self as imp, ps};
+use mighelper_core::{pack, text};
+
+/// Drivers integres a la compilation (drivers/imprimantes -> paquet compresse).
+static PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/drivers.pack"));
+/// Catalogue "motif ; driver ; .inf".
+const CATALOGUE: &str = include_str!("../../drivers/imprimantes/catalogue.txt");
+/// Compte administrateur des postes apres migration.
+pub const COMPTE_ADMIN: &str = "localadmin";
+/// Argument de l'exe relance en administrateur.
+pub const ARG_INSTALLER: &str = "--installer-imprimantes";
+
+const ENTETE_PLAN: [&str; 7] = ["Nom", "Driver", "Inf", "Adresse", "PortTCP", "Protocole", "File"];
+
+// ------------------------------- Sauvegarde : adresse des ports -------------------------------
+
+pub struct Port { pub adresse: String, pub numero: u32, pub protocole: &'static str, pub file: String }
+
+/// Adresse reseau d'une imprimante : port TCP/IP standard, peripherique WSD, ou IP dans le nom du port.
+pub fn adresse(nom: &str, port: &str) -> Option<Port> {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let tcp = format!("SYSTEM\\CurrentControlSet\\Control\\Print\\Monitors\\Standard TCP/IP Port\\Ports\\{port}");
+    if let Ok(k) = hklm.open_subkey(&tcp) {
+        let s = |n: &str| k.get_value::<String, _>(n).unwrap_or_default().trim().to_string();
+        let adr = if !s("HostName").is_empty() { s("HostName") } else { s("IPAddress") };
+        if !adr.is_empty() {
+            let lpr = k.get_value::<u32, _>("Protocol").unwrap_or(1) == 2;
+            return Some(Port {
+                adresse: adr,
+                numero: k.get_value::<u32, _>("PortNumber").unwrap_or(if lpr { 515 } else { 9100 }),
+                protocole: if lpr { "LPR" } else { "RAW" },
+                file: s("Queue"),
+            });
+        }
+    }
+    if port.to_uppercase().starts_with("WSD") {
+        // Peripheriques WSD : l'adresse est dans LocationInformation (http://IP:port/...).
+        if let Ok(k) = hklm.open_subkey("SYSTEM\\CurrentControlSet\\Enum\\SWD\\DAFWSDProvider") {
+            let mut candidats = Vec::new();
+            for sub in k.enum_keys().flatten() {
+                let Ok(d) = k.open_subkey(&sub) else { continue };
+                let fname: String = d.get_value("FriendlyName").unwrap_or_default();
+                let loc: String = d.get_value("LocationInformation").unwrap_or_default();
+                if let Some(h) = imp::hote_url(&loc) { candidats.push((fname, h)); }
+            }
+            let n = nom.to_lowercase();
+            let choix = candidats.iter().find(|(f, _)| !f.is_empty() && (n.contains(&f.to_lowercase()) || f.to_lowercase().contains(&n)))
+                .or(if candidats.len() == 1 { candidats.first() } else { None });
+            if let Some((_, h)) = choix { return Some(Port { adresse: h.clone(), numero: 9100, protocole: "RAW", file: String::new() }); }
+        }
+    }
+    imp::ip_du_port(port).map(|a| Port { adresse: a, numero: 9100, protocole: "RAW", file: String::new() })
+}
+
+// ------------------------------- Restauration (session utilisateur) -------------------------------
+
+fn dossier_travail() -> PathBuf {
+    let pd = env("ProgramData");
+    PathBuf::from(if pd.is_empty() { "C:\\ProgramData".to_string() } else { pd }).join("MigHelper").join("imprimantes")
+}
+
+fn noms_installes() -> Vec<String> { sys::printers().into_iter().map(|p| p.name).collect() }
+
+/// Reinstalle les imprimantes de l'ancien poste (etape R4 de la restauration).
+pub fn restaurer(ctx: &mut Ctx, root: &Path) {
+    let Some(s) = read_text(&root.join("_restauration").join("imprimantes.csv")) else {
+        ctx.log("INFO    : pas de donnees imprimantes dans la sauvegarde");
+        return;
+    };
+    let recs = text::csv_records(&s);
+    let cat = imp::lire_catalogue(CATALOGUE);
+    let paquet = pack::lire(PACK).unwrap_or_default();
+    let a_paquet = |inf: &str| paquet.iter().any(|e| e.chemin.eq_ignore_ascii_case(inf));
+    let installees = noms_installes();
+    let deja = |n: &str| installees.iter().any(|i| i.eq_ignore_ascii_case(n));
+    let mut defaut = String::new();
+    let mut plan: Vec<Vec<String>> = Vec::new();
+    let mut manuel: Vec<String> = Vec::new();
+
+    for r in &recs {
+        let g = |k: &str| r.get(k).cloned().unwrap_or_default();
+        let (nom, driver, port) = (g("Name"), g("DriverName"), g("PortName"));
+        if nom.is_empty() || imp::virtuelle(&nom, &driver, &port) { continue; }
+        if g("ParDefaut").eq_ignore_ascii_case("true") { defaut = nom.clone(); }
+        if deja(&nom) { ctx.ok(&format!("imprimante deja presente : {nom}")); continue; }
+        if nom.starts_with("\\\\") || g("Type").eq_ignore_ascii_case("connection") {
+            let ok = unsafe { AddPrinterConnectionW(wide(&nom).as_ptr()) } != 0;
+            if ok { ctx.ok(&format!("imprimante reconnectee : {nom}")); }
+            else { manuel.push(format!("{nom}  ->  reconnexion au serveur impossible ({})", std::io::Error::last_os_error())); }
+            continue;
+        }
+        let Some(e) = imp::trouver(&cat, &driver, &nom) else {
+            manuel.push(format!("{nom}  ->  modele non reconnu (driver : {})", if driver.is_empty() { "?" } else { &driver }));
+            continue;
+        };
+        if !a_paquet(&e.inf) { manuel.push(format!("{nom}  ->  driver '{}' absent de l'application ({})", e.driver, e.inf)); continue; }
+        let adr = if !g("Adresse").is_empty() { Some(g("Adresse")) } else { imp::ip_du_port(&port) };
+        let Some(adr) = adr else { manuel.push(format!("{nom}  ->  adresse IP inconnue (port {port})")); continue; };
+        let num = g("PortTCP");
+        plan.push(vec![nom, e.driver.clone(), e.inf.clone(), adr, if num.is_empty() { "9100".into() } else { num },
+            if g("Protocole").is_empty() { "RAW".into() } else { g("Protocole") }, g("File")]);
+    }
+
+    if !plan.is_empty() { installer(ctx, &plan, &mut manuel); }
+
+    // Imprimante par defaut : propre a la session, donc remise ici (pas sous localadmin).
+    if !defaut.is_empty() {
+        if noms_installes().iter().any(|i| i.eq_ignore_ascii_case(&defaut)) {
+            // sinon Windows choisit lui-meme l'imprimante par defaut (la derniere utilisee)
+            if let Ok((k, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey_with_flags("Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows", KEY_SET_VALUE) {
+                let _ = k.set_value("LegacyDefaultPrinterMode", &1u32);
+            }
+            if unsafe { SetDefaultPrinterW(wide(&defaut).as_ptr()) } != 0 { ctx.ok(&format!("imprimante par defaut : {defaut}")); }
+            else { manuel.push(format!("{defaut}  ->  a definir comme imprimante par defaut")); }
+        } else {
+            ctx.log(&format!("INFO    : imprimante par defaut de l'ancien poste : {defaut} (non installee)"));
+        }
+    }
+    for m in &manuel { ctx.log(&format!("A FAIRE : {m}")); }
+    let n = recs.iter().filter(|r| !imp::virtuelle(r.get("Name").map(String::as_str).unwrap_or(""), r.get("DriverName").map(String::as_str).unwrap_or(""), r.get("PortName").map(String::as_str).unwrap_or(""))).count();
+    if n == 0 { ctx.log("INFO    : aucune imprimante a reinstaller"); }
+    else { ctx.log(&format!("Imprimantes : {n} sur l'ancien poste, {} a installer a la main.", manuel.len())); }
+}
+
+/// Relance MigHelper en administrateur (localadmin) pour installer les imprimantes du plan.
+fn installer(ctx: &mut Ctx, plan: &[Vec<String>], manuel: &mut Vec<String>) {
+    let liste = plan.iter().map(|p| format!("  » {}  ({}, {})", p[0], p[1], p[3])).collect::<Vec<_>>().join("\n");
+    let choix = dialog::choose("Imprimantes", &format!(
+        "{} imprimante(s) a installer automatiquement :\n{liste}\n\nL'installation des drivers demande les droits administrateur.\nUne invite Windows va s'ouvrir : saisissez le compte .\\{COMPTE_ADMIN} et son mot de passe.",
+        plan.len()), Kind::Ask, &["Installer", "Passer"], 1);
+    let a_la_main = |manuel: &mut Vec<String>, raison: &str| for p in plan { manuel.push(format!("{}  ->  {raison}", p[0])); };
+    if choix != 0 { a_la_main(manuel, "installation automatique passee"); return; }
+
+    let dir = dossier_travail();
+    let _ = std::fs::create_dir_all(&dir);
+    let (fplan, fjournal) = (dir.join("plan.csv"), dir.join("journal.txt"));
+    let _ = std::fs::remove_file(&fjournal);
+    if let Err(e) = std::fs::write(&fplan, text::csv_write(&ENTETE_PLAN, plan)) {
+        ctx.err(&format!("imprimantes : ecriture du plan impossible ({e})"));
+        a_la_main(manuel, "installation automatique impossible");
+        return;
+    }
+    ctx.log(&format!("Imprimantes : installation de {} imprimante(s) avec le compte {COMPTE_ADMIN}...", plan.len()));
+    let exe = std::env::current_exe().unwrap_or_default();
+    let params = format!("{ARG_INSTALLER} \"{}\" --sortie \"{}\"", fplan.display(), fjournal.display());
+    match lancer_eleve(&exe, &params) {
+        Ok(()) => {}
+        Err(e) => {
+            ctx.log(&format!("ATTENTION: installation des imprimantes non lancee : {e}"));
+            a_la_main(manuel, "installation automatique non lancee");
+            let _ = std::fs::remove_file(&fplan);
+            return;
+        }
+    }
+    let _ = std::fs::remove_file(&fplan);
+    let journal = read_text(&fjournal).unwrap_or_default();
+    let _ = std::fs::remove_file(&fjournal);
+    let mut faites: Vec<String> = Vec::new();
+    for l in journal.lines() {
+        let mut c = l.splitn(3, '|');
+        let (niveau, nom, msg) = (c.next().unwrap_or(""), c.next().unwrap_or(""), c.next().unwrap_or(""));
+        match niveau {
+            "OK" => { ctx.ok(&format!("imprimante {nom} : {msg}")); faites.push(nom.to_string()); }
+            "ERREUR" => { ctx.err(&format!("imprimante {nom} : {msg}")); manuel.push(format!("{nom}  ->  echec : {msg}")); faites.push(nom.to_string()); }
+            _ if !l.trim().is_empty() => ctx.log(&format!("  {}", l.replace('|', " "))),
+            _ => {}
+        }
+    }
+    for p in plan {
+        if !faites.iter().any(|f| f.eq_ignore_ascii_case(&p[0])) { manuel.push(format!("{}  ->  pas de resultat de l'installation", p[0])); }
+    }
+}
+
+/// ShellExecute "runas" (invite UAC : identifiants localadmin) puis attente de la fin (15 min max).
+fn lancer_eleve(exe: &Path, params: &str) -> Result<(), String> {
+    let (f, p, v) = (wide(&exe.to_string_lossy()), wide(params), wide("runas"));
+    unsafe {
+        let mut sei: SHELLEXECUTEINFOW = std::mem::zeroed();
+        sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.hwnd = dialog::owner();
+        sei.lpVerb = v.as_ptr();
+        sei.lpFile = f.as_ptr();
+        sei.lpParameters = p.as_ptr();
+        sei.nShow = SW_HIDE;
+        if ShellExecuteExW(&mut sei) == 0 {
+            let e = GetLastError();
+            if e == ERROR_CANCELLED { return Err("invite administrateur annulee".into()); }
+            return Err(format!("{} (code {e})", std::io::Error::from_raw_os_error(e as i32)));
+        }
+        if sei.hProcess.is_null() { return Err("processus administrateur introuvable".into()); }
+        let r = WaitForSingleObject(sei.hProcess, 15 * 60 * 1000);
+        let mut code = 0u32;
+        GetExitCodeProcess(sei.hProcess, &mut code);
+        CloseHandle(sei.hProcess);
+        if r != WAIT_OBJECT_0 { return Err("installation trop longue (plus de 15 minutes)".into()); }
+        Ok(())
+    }
+}
+
+// ------------------------------- Installation (processus administrateur) -------------------------------
+
+/// Extrait du paquet le dossier du .inf puis l'ajoute au magasin de drivers (pnputil).
+fn ajouter_driver(paquet: &[pack::Entree], inf: &str, dest: &Path) -> Result<(), String> {
+    let prefixe = match inf.rfind('/') { Some(i) => inf[..=i].to_lowercase(), None => String::new() };
+    let mut chemin_inf = None;
+    for e in paquet.iter().filter(|e| e.chemin.to_lowercase().starts_with(&prefixe)) {
+        let data = miniz_oxide::inflate::decompress_to_vec(e.donnees).map_err(|_| format!("{} : donnees corrompues", e.chemin))?;
+        if data.len() as u64 != e.taille { return Err(format!("{} : taille inattendue", e.chemin)); }
+        let f = dest.join(e.chemin.replace('/', "\\"));
+        if let Some(d) = f.parent() { std::fs::create_dir_all(d).map_err(|x| x.to_string())?; }
+        std::fs::write(&f, &data).map_err(|x| format!("{} : {x}", f.display()))?;
+        if e.chemin.eq_ignore_ascii_case(inf) { chemin_inf = Some(f); }
+    }
+    let f = chemin_inf.ok_or_else(|| format!("{inf} absent de l'application"))?;
+    let pnputil = PathBuf::from(env("SystemRoot")).join("System32").join("pnputil.exe");
+    let (code, out) = sys::run(&pnputil.to_string_lossy(), &["/add-driver", &f.to_string_lossy()]);
+    // 259 : deja present ; 3010 : redemarrage conseille
+    if code == 0 || code == 259 || code == 3010 { Ok(()) }
+    else { Err(format!("pnputil code {code} : {}", out.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or(""))) }
+}
+
+fn script_imprimante(nom: &str, driver: &str, adr: &str, num: u32, protocole: &str, file: &str) -> String {
+    let (port, ajout_port) = if protocole.eq_ignore_ascii_case("LPR") {
+        let q = if file.is_empty() { "lp" } else { file };
+        let p = format!("LPR_{adr}_{q}");
+        (p.clone(), format!("Add-PrinterPort -Name {} -LprHostAddress {} -LprQueueName {}", ps(&p), ps(adr), ps(q)))
+    } else {
+        let p = if num == 9100 { format!("IP_{adr}") } else { format!("IP_{adr}_{num}") };
+        (p.clone(), format!("Add-PrinterPort -Name {} -PrinterHostAddress {} -PortNumber {num}", ps(&p), ps(adr)))
+    };
+    let (n, d, p) = (ps(nom), ps(driver), ps(&port));
+    [
+        "$ErrorActionPreference='Stop'".to_string(),
+        "try { ".to_string()
+            + &format!("if (-not (Get-PrinterDriver -Name {d} -ErrorAction SilentlyContinue)) {{ Add-PrinterDriver -Name {d} }}; ")
+            + &format!("if (Get-Printer -Name {n} -ErrorAction SilentlyContinue) {{ 'MIGHELPER-EXISTE' }} else {{ ")
+            + &format!("if (-not (Get-PrinterPort -Name {p} -ErrorAction SilentlyContinue)) {{ {ajout_port} }}; ")
+            + &format!("Add-Printer -Name {n} -DriverName {d} -PortName {p}; 'MIGHELPER-OK' }} ")
+            + "} catch { 'MIGHELPER-ERREUR ' + $_.Exception.Message }",
+    ].join("; ")
+}
+
+/// Point d'entree du processus administrateur : `--installer-imprimantes <plan.csv> --sortie <journal.txt>`.
+pub fn installer_eleve(plan: &Path, sortie: &Path) {
+    let mut journal: Vec<String> = Vec::new();
+    let recs = read_text(plan).map(|s| text::csv_records(&s)).unwrap_or_default();
+    let paquet = match pack::lire(PACK) { Ok(p) => p, Err(e) => { journal.push(format!("ERREUR|drivers|{e}")); Vec::new() } };
+    let dest = dossier_travail().join("drivers");
+    let mut drivers: Vec<(String, Result<(), String>)> = Vec::new();
+    let ps_exe = PathBuf::from(env("SystemRoot")).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    for r in &recs {
+        let g = |k: &str| r.get(k).cloned().unwrap_or_default();
+        let (nom, inf) = (g("Nom"), g("Inf"));
+        if !drivers.iter().any(|(i, _)| i.eq_ignore_ascii_case(&inf)) {
+            let res = ajouter_driver(&paquet, &inf, &dest);
+            drivers.push((inf.clone(), res));
+        }
+        if let Some((_, Err(e))) = drivers.iter().find(|(i, _)| i.eq_ignore_ascii_case(&inf)) {
+            journal.push(format!("ERREUR|{nom}|driver {} : {e}", g("Driver")));
+            continue;
+        }
+        let script = script_imprimante(&nom, &g("Driver"), &g("Adresse"), g("PortTCP").parse().unwrap_or(9100), &g("Protocole"), &g("File"));
+        let (_, out) = sys::run(&ps_exe.to_string_lossy(), &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+        let sortie_ps = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+        if out.contains("MIGHELPER-OK") { journal.push(format!("OK|{nom}|installee ({}, {})", g("Driver"), g("Adresse"))); }
+        else if out.contains("MIGHELPER-EXISTE") { journal.push(format!("OK|{nom}|deja presente")); }
+        else if let Some(i) = sortie_ps.find("MIGHELPER-ERREUR") { journal.push(format!("ERREUR|{nom}|{}", sortie_ps[i + 16..].trim())); }
+        else { journal.push(format!("ERREUR|{nom}|{}", if sortie_ps.is_empty() { "aucune reponse de PowerShell".to_string() } else { sortie_ps })); }
+    }
+    let _ = std::fs::remove_dir_all(&dest);
+    let _ = std::fs::write(sortie, journal.join("\n"));
+    std::thread::sleep(Duration::from_millis(100));
+}
+
+/// Nombre de drivers integres (affiche dans le journal).
+pub fn nb_modeles() -> usize { imp::lire_catalogue(CATALOGUE).len() }

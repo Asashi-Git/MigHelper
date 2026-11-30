@@ -277,19 +277,28 @@ fn imprimantes(ctx: &mut Ctx, root: &Path, date: &str) {
     let imp: Vec<_> = sys::printers().into_iter().filter(|p| !virt(&p.name)).collect();
     let mut txt = format!("=== Imprimantes (par defaut : {defaut}) ===\n");
     if imp.is_empty() { txt.push_str("Aucune imprimante installee (hors imprimantes virtuelles).\n"); }
-    for p in &imp {
-        txt.push_str(&format!("{:<40} | {:<40} | port: {:<25} | partagee: {} | {}\n", p.name, p.driver, p.port,
+    // Adresse reseau de chaque imprimante (indispensable pour la recreer apres migration).
+    let ports: Vec<Option<super::imprimantes::Port>> = imp.iter()
+        .map(|p| if p.connection { None } else { super::imprimantes::adresse(&p.name, &p.port) }).collect();
+    for (p, a) in imp.iter().zip(&ports) {
+        let adr = a.as_ref().map(|a| format!("{} ({} {})", a.adresse, a.protocole, a.numero)).unwrap_or_else(|| "-".into());
+        txt.push_str(&format!("{:<40} | {:<40} | port: {:<25} | adresse: {:<28} | partagee: {} | {}\n", p.name, p.driver, p.port, adr,
             if p.shared { "oui" } else { "non" }, if p.name == defaut { "PAR DEFAUT" } else { "" }));
     }
     let _ = write_txt(&root.join(format!("Imprimantes_{date}.txt")), &txt);
     let rest = root.join("_restauration");
     let _ = std::fs::create_dir_all(&rest);
-    let rows: Vec<Vec<String>> = imp.iter().map(|p| vec![
+    let rows: Vec<Vec<String>> = imp.iter().zip(&ports).map(|(p, a)| vec![
         p.name.clone(), if p.connection { "Connection".into() } else { "Local".into() }, p.port.clone(), p.driver.clone(),
         if p.shared { "True".into() } else { "False".into() }, if p.name == defaut { "True".into() } else { "False".into() },
+        a.as_ref().map(|a| a.adresse.clone()).unwrap_or_default(), a.as_ref().map(|a| a.numero.to_string()).unwrap_or_default(),
+        a.as_ref().map(|a| a.protocole.to_string()).unwrap_or_default(), a.as_ref().map(|a| a.file.clone()).unwrap_or_default(),
     ]).collect();
-    let _ = write_txt(&rest.join("imprimantes.csv"), &text::csv_write(&["Name", "Type", "PortName", "DriverName", "Shared", "ParDefaut"], &rows));
-    for p in &imp { ctx.log(&format!("  {} -> {}", p.name, p.driver)); }
+    let _ = write_txt(&rest.join("imprimantes.csv"), &text::csv_write(
+        &["Name", "Type", "PortName", "DriverName", "Shared", "ParDefaut", "Adresse", "PortTCP", "Protocole", "File"], &rows));
+    for (p, a) in imp.iter().zip(&ports) {
+        ctx.log(&format!("  {} -> {}{}", p.name, p.driver, a.as_ref().map(|a| format!("  [{}]", a.adresse)).unwrap_or_default()));
+    }
     ctx.log(&format!("Imprimantes : {} (par defaut : {defaut}) -> Imprimantes_{date}.txt", imp.len()));
 }
 
