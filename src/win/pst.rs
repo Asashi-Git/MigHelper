@@ -133,9 +133,9 @@ pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
     envoyer(ctx, &pst, &local, &session, false);
 }
 
-/// Mode test (`MigHelper.exe --test-pst-nas <dossier> --session <nom>`) : envoie les .pst d'un dossier
-/// avec exactement le meme code, puis SUPPRIME du NAS ce qui a ete envoye (rien ne reste).
-pub fn tester_nas(ctx: &mut Ctx, dossier: &Path, session: &str) {
+/// Mode test (`MigHelper.exe --test-pst-nas <dossier> --session <nom> [--conserver]`) : envoie les .pst
+/// d'un dossier avec exactement le meme code, puis SUPPRIME du NAS ce qui a ete envoye (sauf `--conserver`).
+pub fn tester_nas(ctx: &mut Ctx, dossier: &Path, session: &str, conserver: bool) {
     let mut fichiers: Vec<PathBuf> = Vec::new();
     walk(dossier, 4, &mut fichiers, &|f: &Path| f.extension().map(|e| e.eq_ignore_ascii_case("pst")).unwrap_or(false));
     fichiers.sort();
@@ -143,7 +143,8 @@ pub fn tester_nas(ctx: &mut Ctx, dossier: &Path, session: &str) {
     let pst: Vec<(PathBuf, String, u64)> = p::plan_copie(&infos).into_iter()
         .filter_map(|a| match a { Action::Copier { index, nom } => Some((fichiers[index].clone(), nom, infos[index].1)), _ => None }).collect();
     if pst.is_empty() { ctx.log(&format!("TEST    : aucun .pst dans {}", dossier.display())); return; }
-    envoyer(ctx, &pst, dossier, session, true);
+    envoyer(ctx, &pst, dossier, session, !conserver);
+    if conserver { ctx.log("TEST    : fichiers conserves sur le NAS (--conserver)"); }
 }
 
 fn envoyer(ctx: &mut Ctx, pst: &[(PathBuf, String, u64)], local: &Path, session: &str, nettoyer: bool) {
