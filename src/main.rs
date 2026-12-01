@@ -40,6 +40,16 @@ fn main() {
         return;
     }
 
+    // Processus d'envoi des PST, lance par MigHelper avec l'identite RESEAU du compte dsi du NAS.
+    //   MigHelper.exe --envoyer-pst-nas "<plan.txt>" --sortie "<journal.txt>"
+    if let Some(i) = args.iter().position(|a| a == win::pst::ARG_ENVOI) {
+        let sortie = args.iter().position(|a| a == "--sortie").and_then(|j| args.get(j + 1));
+        if let (Some(plan), Some(sortie)) = (args.get(i + 1), sortie) {
+            win::pst::executer_envoi(std::path::Path::new(plan), std::path::Path::new(sortie));
+        }
+        return;
+    }
+
     // Test de l'envoi des PST sur le NAS (meme code que la restauration ; ce qui est envoye est supprime).
     //   MigHelper.exe --test-pst-nas "<dossier avec des .pst>" --session <nom> [--sortie journal.txt]
     if let Some(i) = args.iter().position(|a| a == "--test-pst-nas") {

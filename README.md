@@ -37,8 +37,10 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   vides ecartes, taille de chaque envoi controlee, fichiers deja presents de meme taille non renvoyes.
   Sans certitude sur la sauvegarde (poste inconnu et pas de dossier MigHelper dans l'archive), rien
   n'est envoye et le journal le signale.
-  Compte `dsi` du NAS : mot de passe demande une seule fois, masque, jamais enregistre. **Aucun lecteur
-  reseau n'est cree** : connexion temporaire sans lettre, coupee a la fin de l'envoi. Le dossier de la
+  Compte `dsi` du NAS : mot de passe demande une seule fois, masque, jamais enregistre. L'envoi est fait
+  par une copie de MigHelper lancee avec l'**identite reseau** de `dsi` (comme `runas /netonly`) : ca
+  marche meme si le poste est deja connecte au NAS avec un autre compte (lecteurs reseau de
+  l'utilisateur non touches), **aucun lecteur reseau n'est cree** et rien n'est memorise. Le dossier de la
   session est cree s'il manque ; le dossier partage `PST` doit exister (un partage ne se cree pas depuis
   Windows) : s'il manque, ou si `dsi` n'a pas les droits lecture / ecriture, MigHelper demande au
   technicien de corriger sur le NAS puis reessaie (mot de passe non redemande). En cas d'echec, le
