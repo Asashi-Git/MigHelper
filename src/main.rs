@@ -92,7 +92,7 @@ fn test_pst_nas(args: &[String], i: usize) {
     let journal = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let j2 = journal.clone();
     let mut ctx = Ctx::new(Box::new(move |m| if let Msg::Log(s) = m { if let Ok(mut j) = j2.lock() { j.push(s); } }));
-    win::pst::tester_nas(&mut ctx, &dossier, &session);
+    win::pst::tester_nas(&mut ctx, &dossier, &session, args.iter().any(|a| a == "--conserver"));
     let texte = journal.lock().map(|j| j.join("\n")).unwrap_or_default();
     if let Some(f) = arg("--sortie") { let _ = std::fs::write(f, texte.as_bytes()); }
     ui::dialog::show("Test envoi PST - NAS", &texte, ui::dialog::Kind::Info);
