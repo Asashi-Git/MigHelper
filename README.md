@@ -95,6 +95,11 @@ Verifier une sauvegarde existante (lecture seule) :
 MigHelper.exe --verifier-sauvegarde "F:\BACKUP\2026-11-26\POSTE" [--sortie resultat.txt]
 ```
 
+Tester l'envoi des PST sur le NAS (meme code que la restauration ; ce qui est envoye est supprime ensuite) :
+```
+MigHelper.exe --test-pst-nas "C:\dossier\avec\des\pst" --session TEST-MIGHELPER [--sortie journal.txt]
+```
+
 Interface "ASCII" en mode sombre (banniere FIGlet, cartes, journal colore). Les etapes
 manuelles (exports/imports dans les navigateurs, Gestionnaire d'identification) s'affichent
 dans des dialogues au meme style. Raccourcis : `1` sauvegarder, `2` restaurer,

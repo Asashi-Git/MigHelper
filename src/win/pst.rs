@@ -130,6 +130,23 @@ pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
     let o = origine(root);
     let Some((pst, local)) = pst_de_la_session(ctx, &o) else { return };
     let session = if o.session.trim().is_empty() { env("USERNAME") } else { o.session.trim().to_string() };
+    envoyer(ctx, &pst, &local, &session, false);
+}
+
+/// Mode test (`MigHelper.exe --test-pst-nas <dossier> --session <nom>`) : envoie les .pst d'un dossier
+/// avec exactement le meme code, puis SUPPRIME du NAS ce qui a ete envoye (rien ne reste).
+pub fn tester_nas(ctx: &mut Ctx, dossier: &Path, session: &str) {
+    let mut fichiers: Vec<PathBuf> = Vec::new();
+    walk(dossier, 4, &mut fichiers, &|f: &Path| f.extension().map(|e| e.eq_ignore_ascii_case("pst")).unwrap_or(false));
+    fichiers.sort();
+    let infos: Vec<(String, u64)> = fichiers.iter().map(|f| (file_name(f), std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))).collect();
+    let pst: Vec<(PathBuf, String, u64)> = p::plan_copie(&infos).into_iter()
+        .filter_map(|a| match a { Action::Copier { index, nom } => Some((fichiers[index].clone(), nom, infos[index].1)), _ => None }).collect();
+    if pst.is_empty() { ctx.log(&format!("TEST    : aucun .pst dans {}", dossier.display())); return; }
+    envoyer(ctx, &pst, dossier, session, true);
+}
+
+fn envoyer(ctx: &mut Ctx, pst: &[(PathBuf, String, u64)], local: &Path, session: &str, nettoyer: bool) {
     let session: String = session.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let partage = format!(r"\\{NAS}\{PARTAGE}");
     let cible = PathBuf::from(format!(r"{partage}\{session}"));
@@ -217,6 +234,26 @@ pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
             Err(e) => { ko += 1; let _ = std::fs::remove_file(&dest); ctx.err(&format!("NAS {nom} : {e}")); }
         }
     }
-    if connecte { deconnecter(&partage); }
     ctx.log(&format!("NAS     : {ok} PST envoye(s) dans {}{}", cible.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
+    if nettoyer {
+        // Test : relecture de la taille sur le NAS puis suppression de ce qui a ete envoye.
+        for (_, nom, taille) in pst {
+            let dest = cible.join(nom);
+            match std::fs::metadata(&dest) {
+                Ok(m) => ctx.log(&format!("TEST    : {nom} present sur le NAS ({} octets, attendu {taille})", m.len())),
+                Err(e) => ctx.log(&format!("TEST    : {nom} absent du NAS ({e})")),
+            }
+            match std::fs::remove_file(&dest) {
+                Ok(()) => ctx.log(&format!("TEST    : {nom} supprime du NAS")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => ctx.log(&format!("TEST    : suppression de {nom} impossible ({e})")),
+            }
+        }
+        // seulement s'il est vide (jamais de suppression recursive sur le NAS)
+        match std::fs::remove_dir(&cible) {
+            Ok(()) => ctx.log(&format!("TEST    : dossier {} supprime", cible.display())),
+            Err(e) => ctx.log(&format!("TEST    : dossier {} conserve ({e})", cible.display())),
+        }
+    }
+    if connecte { deconnecter(&partage); ctx.log("NAS     : connexion fermee"); }
 }
