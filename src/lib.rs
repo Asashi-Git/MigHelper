@@ -15,3 +15,4 @@ pub mod autobackup;
 pub mod imprimantes;
 pub mod pack;
 pub mod reseau;
+pub mod pst;

@@ -53,7 +53,7 @@ pub fn trouver() -> Option<PathBuf> {
 }
 
 /// Dossiers BACKUP ou AutoBackup ecrit ses sauvegardes (".\BACKUP" et "<disque>:\BACKUP").
-fn racines_backup() -> Vec<PathBuf> {
+pub fn racines_backup() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
     if let Some(d) = exe_dir() {
         v.push(d.join("BACKUP"));

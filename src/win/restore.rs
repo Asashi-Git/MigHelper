@@ -51,11 +51,11 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     }
 
     // R0. Apparence : theme Glow + ecran de verrouillage sombre
-    ctx.step("1/7 Theme Glow et ecran de verrouillage");
+    ctx.step("1/8 Theme Glow et ecran de verrouillage");
     super::apparence::appliquer(ctx);
 
     // R1. Mots de passe
-    ctx.step("2/7 Import des mots de passe");
+    ctx.step("2/8 Import des mots de passe");
     let csv = files_with_ext(&pwd_dir, "csv");
     if csv.is_empty() {
         ctx.log("INFO    : aucun CSV de mots de passe a importer");
@@ -73,7 +73,7 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     }
 
     // R2. Identifiants
-    ctx.step("3/7 Identifiants Windows");
+    ctx.step("3/8 Identifiants Windows");
     let crd = files_with_ext(&cred_dir, "crd");
     if let Some(f) = crd.first() {
         ctx.log(&format!("Fichier a restaurer : {}", f.display()));
@@ -86,20 +86,24 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     }
 
     // R3. Lecteurs reseau (apres les identifiants)
-    ctx.step("4/7 Lecteurs reseau");
+    ctx.step("4/8 Lecteurs reseau");
     lecteurs(ctx, &root);
 
     // R4. Imprimantes : modeles du catalogue installes automatiquement (localadmin), le reste liste
-    ctx.step("5/7 Imprimantes");
+    ctx.step("5/8 Imprimantes");
     ctx.log(&format!("Imprimantes : {} modele(s) connu(s) de l'application", super::imprimantes::nb_modeles()));
     super::imprimantes::restaurer(ctx, &root);
 
     // R5. RDP / poste de direction -> Sophos Connect SSO (portail d'entreprise)
-    ctx.step("6/7 Connexions RDP et Sophos Connect SSO");
+    ctx.step("6/8 Connexions RDP et Sophos Connect SSO");
     sophos(ctx, &root);
 
-    // R6. Favoris : fusion de TOUS les navigateurs -> dans CHAQUE navigateur (derniere etape a dessein)
-    ctx.step("7/7 Favoris");
+    // R6. PST Outlook : tous les PST de la session (sauvegarde AutoBackup) -> dossier PST
+    ctx.step("7/8 PST Outlook");
+    super::pst::restaurer(ctx, &root);
+
+    // R7. Favoris : fusion de TOUS les navigateurs -> dans Edge (derniere etape a dessein)
+    ctx.step("8/8 Favoris");
     favoris(ctx, &fav_dir, &root, &date, &installes);
 
     ctx.log("");

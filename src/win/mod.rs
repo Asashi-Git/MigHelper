@@ -6,6 +6,7 @@ pub mod backup;
 pub mod browsers;
 pub mod imprimantes;
 pub mod mail;
+pub mod pst;
 pub mod restore;
 pub mod sys;
 pub mod update;
