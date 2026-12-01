@@ -14,7 +14,7 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   MigHelper ; sur la derniere session, lancer AutoBackup7Pro).
 - **[ a ] Lancer AutoBackup7Pro** (barre du bas) : AutoBackup7Pro + verification seuls, sans
   sauvegarde de session (ex. depuis la session `dsi` quand AutoBackup ne se lance pas ailleurs).
-- **[ p ] PST → NAS** (barre du bas) : envoie seulement les PST de la session sur le NAS
+- **[ p ] PST → NAS** (barre du bas) : envoie seulement les PST (et le dossier Thunderbird) de la session sur le NAS
   (`\\192.168.1.15\PST\<session>`, compte `dsi`), sans restauration complete : utile quand la
   sauvegarde AutoBackup est deja faite. Meme choix du dossier de sauvegarde que la restauration.
 - **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
@@ -33,7 +33,9 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
 - **PST Outlook** (restauration, derniere etape) : MigHelper retrouve la sauvegarde AutoBackup7Pro de la
   session sur le disque (`BACKUP\<date>\<poste>\<session>\archive\OutlookPST`, poste / session / date notes
   par la sauvegarde dans `_restauration\origine.txt`) et envoie **tous** les `.pst` **directement du disque**
-  vers le NAS de l'EHPAD, `\\192.168.1.15\PST\<session>` : aucune copie sur le poste. Doublons et fichiers
+  vers le NAS de l'EHPAD, `\\192.168.1.15\PST\<session>`, ainsi que **tout le dossier Thunderbird** de la
+  sauvegarde (`archive\Thunderbird`, structure conservee) dans `\\192.168.1.15\PST\<session>\Thunderbird` :
+  aucune copie sur le poste. Doublons et fichiers
   vides ecartes, taille de chaque envoi controlee, fichiers deja presents de meme taille non renvoyes.
   Sans certitude sur la sauvegarde (poste inconnu et pas de dossier MigHelper dans l'archive), rien
   n'est envoye et le journal le signale.
