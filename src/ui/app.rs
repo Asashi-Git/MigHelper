@@ -620,7 +620,7 @@ pub fn run() -> Result<(), String> {
         std::thread::spawn(move || {
             crate::win::majwin::verifier(&|t, n| tx_win(Msg::WinMaj(t, match n {
                 crate::win::majwin::Niveau::Info => 0, crate::win::majwin::Niveau::Ok => 1,
-                crate::win::majwin::Niveau::EnCours => 2, crate::win::majwin::Niveau::Erreur => 3 })));
+                crate::win::majwin::Niveau::EnCours => 2, crate::win::majwin::Niveau::Erreur => 3 })), &|l| tx_win(Msg::Log(l)));
         });
         let tx = sender(hwnd, file);
         std::thread::spawn(move || match update::verifier() {

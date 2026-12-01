@@ -84,7 +84,8 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   et, s'il est plus recent que celui du disque, le telecharge (reprise si interrompu), verifie son SHA-1
   (empreinte du nom Microsoft), le met en place puis range l'ancien dans `Updates\old`, qui n'en garde
   qu'un. Le dossier n'est jamais laisse sans mise a jour ; le prerequis "checkpoint" eventuel est garde.
-  Etat affiche en haut a droite (`Win11 KB... à jour`, pourcentage, ou `non verifie` hors ligne).
+  Etat affiche en haut a droite (`Win11 KB... à jour`, pourcentage, ou `non verifie` hors ligne) et suivi
+  dans le journal (lignes `WINDOWS :` : mise a jour en cours, avancement tous les 10 %, verification, fin).
 - Sous l'etat de mise a jour, une pastille indique si `10.10.10.26` repond au ping
   (vert = oui, rouge = aucune reponse a 4 pings ; test toutes les 15 s). Juste dessous, meme principe
   pour le **NAS 192.168.1.15** : vert = le NAS de l'EHPAD a deja ete passe sur cette adresse, rouge = son
