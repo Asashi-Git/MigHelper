@@ -40,6 +40,13 @@ fn main() {
         return;
     }
 
+    // Test de l'envoi des PST sur le NAS (meme code que la restauration ; ce qui est envoye est supprime).
+    //   MigHelper.exe --test-pst-nas "<dossier avec des .pst>" --session <nom> [--sortie journal.txt]
+    if let Some(i) = args.iter().position(|a| a == "--test-pst-nas") {
+        test_pst_nas(&args, i);
+        return;
+    }
+
     if sys::is_admin()
         && !sys::ask("Mode administrateur", "L'application est lancée en mode ÉLEVÉ (administrateur).\n\nElle doit tourner dans la session de l'utilisateur, SANS « Exécuter en tant qu'administrateur », sinon les favoris, lecteurs réseau et identifiants ne seront pas ceux de l'utilisateur.\n\nContinuer quand même ?")
     {
@@ -73,4 +80,20 @@ fn verifier_en_ligne(args: &[String], i: usize) {
             ui::dialog::show("Vérification de la sauvegarde", &texte, kind);
         }
     }
+}
+
+/// Test de l'envoi des PST sur le NAS : journal dans `--sortie` et dans un dialogue.
+#[cfg(windows)]
+fn test_pst_nas(args: &[String], i: usize) {
+    use win::{Ctx, Msg};
+    let arg = |nom: &str| args.iter().position(|a| a == nom).and_then(|j| args.get(j + 1)).cloned();
+    let Some(dossier) = args.get(i + 1).map(std::path::PathBuf::from) else { return };
+    let session = arg("--session").unwrap_or_else(|| "TEST-MIGHELPER".into());
+    let journal = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let j2 = journal.clone();
+    let mut ctx = Ctx::new(Box::new(move |m| if let Msg::Log(s) = m { if let Ok(mut j) = j2.lock() { j.push(s); } }));
+    win::pst::tester_nas(&mut ctx, &dossier, &session);
+    let texte = journal.lock().map(|j| j.join("\n")).unwrap_or_default();
+    if let Some(f) = arg("--sortie") { let _ = std::fs::write(f, texte.as_bytes()); }
+    ui::dialog::show("Test envoi PST - NAS", &texte, ui::dialog::Kind::Info);
 }
