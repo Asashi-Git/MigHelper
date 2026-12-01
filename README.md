@@ -37,7 +37,7 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   dans `drivers/imprimantes/catalogue.txt` (format detaille en tete du fichier), augmenter la version et
   pousser : tout est integre (compresse) dans `MigHelper.exe`. Un installeur `.exe` est seulement **lance**
   avec les droits `localadmin` (MigHelper passe a la suite sans l'attendre) : l'installeur fait le reste,
-  plusieurs installeurs s'ouvrent l'un apres l'autre, avec un seul mot de passe `localadmin` ;
+  plusieurs installeurs s'ouvrent tous en meme temps, avec un seul mot de passe `localadmin` ;
   le technicien y saisit l'adresse IP (l'ancienne est affichee comme repere). Un driver `.inf` est
   installe par MigHelper, qui cree aussi l'imprimante (nom et IP de l'ancien poste).
   Modeles actuels : SHARP MX-3051 (installeur Sharp PCL6/PS 64 bits).
