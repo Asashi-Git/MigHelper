@@ -70,6 +70,8 @@ struct App {
     ping: Option<bool>,
     /// Ping du NAS de l EHPAD (192.168.1.15) : None = en cours, Some(true) = repond.
     ping_nas: Option<bool>,
+    /// Mise a jour Windows 11 du disque : texte court et niveau (0 info, 1 ok, 2 en cours, 3 erreur).
+    win: Option<(String, u8)>,
     release: Option<Release>,
     hover: Option<Act>,
     tracking: bool,
@@ -186,6 +188,11 @@ fn draw(a: &App, c: &Canvas) {
     let ncol = match a.ping_nas { Some(true) => theme::GREEN, Some(false) => theme::RED, None => theme::DIM };
     c.text(ic, 8, "•", ncol);
     c.text_max(ic + 2, 8, &format!("NAS {}", sys::ip_txt(sys::NAS_EHPAD)), 22, ncol);
+    // Mise a jour Windows 11 du disque de migration (dossier Windows 11\Updates)
+    let (wtxt, wn) = a.win.clone().unwrap_or_else(|| ("Win11 : vérification".into(), 0));
+    let wcol = match wn { 1 => theme::GREEN, 2 => theme::AMBER, 3 => theme::RED, _ => theme::DIM };
+    c.text(ic, 5, "•", wcol);
+    c.text_max(ic + 2, 5, &wtxt, 22, wcol);
 
     // Cartes
     draw_card(c, a, Act::Save, CARD1_COL, "1", "SAUVEGARDER", "pré-migration",
@@ -438,6 +445,7 @@ fn engine(hwnd: HWND) {
                 Msg::MajPrete(exe) => apres.push(Apres::Relancer(exe)),
                 Msg::Ping(ok) => a.ping = Some(ok),
                 Msg::PingNas(ok) => a.ping_nas = Some(ok),
+                Msg::WinMaj(t, n) => a.win = Some((t, n)),
             }
         }
         if !occupe(a) { unsafe { KillTimer(hwnd, TIMER_SPIN); } }
@@ -577,7 +585,7 @@ pub fn run() -> Result<(), String> {
         let file: File = Arc::new(Mutex::new(VecDeque::new()));
         APP.with(|a| *a.borrow_mut() = Some(App {
             fonts, log: Vec::new(), scroll: 0, etape: String::new(), progress: None, en_cours: false, fini: None,
-            dossier: None, maj_txt: "recherche de mise à jour...".into(), maj_etat: MajEtat::Verif, ping: None, ping_nas: None, release: None,
+            dossier: None, maj_txt: "recherche de mise à jour...".into(), maj_etat: MajEtat::Verif, ping: None, ping_nas: None, win: None, release: None,
             hover: None, tracking: false, spin: 0, file: file.clone(),
         }));
 
@@ -606,6 +614,13 @@ pub fn run() -> Result<(), String> {
         std::thread::spawn(move || loop {
             tx_nas(Msg::PingNas(sys::ping(sys::NAS_EHPAD, 4, 1000)));
             std::thread::sleep(std::time::Duration::from_secs(15));
+        });
+        // Mise a jour Windows 11 du disque de migration : verification (et telechargement) en arriere-plan.
+        let tx_win = sender(hwnd, file.clone());
+        std::thread::spawn(move || {
+            crate::win::majwin::verifier(&|t, n| tx_win(Msg::WinMaj(t, match n {
+                crate::win::majwin::Niveau::Info => 0, crate::win::majwin::Niveau::Ok => 1,
+                crate::win::majwin::Niveau::EnCours => 2, crate::win::majwin::Niveau::Erreur => 3 })));
         });
         let tx = sender(hwnd, file);
         std::thread::spawn(move || match update::verifier() {

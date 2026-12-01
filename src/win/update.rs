@@ -57,6 +57,108 @@ pub fn get(url: &str, accept: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Requete HTTPS ouverte (poignees gardees ensemble) et son code de statut.
+struct Req { r: H, _c: H, _s: H, status: u32 }
+
+/// Envoie une requete HTTPS (`entetes` : lignes "Nom: valeur\r\n") et attend la reponse.
+fn envoyer(methode: &str, url: &str, entetes: &str, corps: &[u8]) -> Result<Req, String> {
+    let rest = url.strip_prefix("https://").ok_or("URL non HTTPS")?;
+    let (host, path) = match rest.find('/') { Some(i) => (&rest[..i], &rest[i..]), None => (rest, "/") };
+    let agent = format!("MigHelper/{}", env!("CARGO_PKG_VERSION"));
+    unsafe {
+        let s = H(WinHttpOpen(wide(&agent).as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0));
+        if s.0.is_null() { return Err(last_err("initialisation reseau impossible")); }
+        // resolution, connexion, envoi : 60 s ; attente des donnees : 2 min
+        WinHttpSetTimeouts(s.0, 60_000, 60_000, 60_000, 120_000);
+        let c = H(WinHttpConnect(s.0, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0));
+        if c.0.is_null() { return Err(last_err("connexion impossible")); }
+        let r = H(WinHttpOpenRequest(c.0, wide(methode).as_ptr(), wide(path).as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE));
+        if r.0.is_null() { return Err(last_err("requete impossible")); }
+        if !entetes.is_empty() {
+            let h = wide(entetes);
+            WinHttpAddRequestHeaders(r.0, h.as_ptr(), u32::MAX, WINHTTP_ADDREQ_FLAG_ADD);
+        }
+        let (p, n) = if corps.is_empty() { (null(), 0) } else { (corps.as_ptr() as *const core::ffi::c_void, corps.len() as u32) };
+        if WinHttpSendRequest(r.0, null(), 0, p, n, n, 0) == 0 { return Err(last_err("serveur injoignable (hors ligne ou proxy ?)")); }
+        if WinHttpReceiveResponse(r.0, null_mut()) == 0 { return Err(last_err("pas de reponse du serveur")); }
+        let mut status: u32 = 0;
+        let mut len = std::mem::size_of::<u32>() as u32;
+        WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), &mut status as *mut u32 as *mut _, &mut len, null_mut());
+        Ok(Req { r, _c: c, _s: s, status })
+    }
+}
+
+/// Valeur texte d'un en-tete de reponse (ex. WINHTTP_QUERY_CONTENT_LENGTH).
+fn entete(r: &Req, quoi: u32) -> Option<String> {
+    let mut buf = vec![0u16; 256];
+    let mut len = (buf.len() * 2) as u32;
+    let ok = unsafe { WinHttpQueryHeaders(r.r.0, quoi, null(), buf.as_mut_ptr() as *mut _, &mut len, null_mut()) };
+    (ok != 0).then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).min(buf.len())]))
+}
+
+/// Lit tout le corps de la reponse.
+fn lire_corps(r: &Req) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let mut n = 0u32;
+        if unsafe { WinHttpReadData(r.r.0, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut n) } == 0 { return Err(last_err("lecture interrompue")); }
+        if n == 0 { break; }
+        body.extend_from_slice(&buf[..n as usize]);
+    }
+    Ok(body)
+}
+
+/// GET simple (texte), sans message propre a GitHub.
+pub fn get_texte(url: &str) -> Result<String, String> {
+    let r = envoyer("GET", url, "", &[])?;
+    let b = lire_corps(&r)?;
+    if r.status != 200 { return Err(format!("reponse HTTP {}", r.status)); }
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// POST d'un formulaire ("application/x-www-form-urlencoded"), reponse en texte.
+pub fn post_formulaire(url: &str, corps: &str) -> Result<String, String> {
+    let r = envoyer("POST", url, "Content-Type: application/x-www-form-urlencoded\r\n", corps.as_bytes())?;
+    let b = lire_corps(&r)?;
+    if r.status != 200 { return Err(format!("reponse HTTP {}", r.status)); }
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Telecharge `url` dans `dest`, en REPRENANT un fichier partiel existant (en-tete Range).
+/// `progres(octets recus, total)` est appele regulierement. Renvoie la taille finale.
+pub fn telecharger(url: &str, dest: &std::path::Path, mut progres: impl FnMut(u64, u64)) -> Result<u64, String> {
+    use std::io::Write;
+    let deja = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+    let entetes = if deja > 0 { format!("Range: bytes={deja}-\r\n") } else { String::new() };
+    let r = envoyer("GET", url, &entetes, &[])?;
+    let longueur: u64 = entete(&r, WINHTTP_QUERY_CONTENT_LENGTH).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let (mut recu, reprise) = match r.status {
+        206 => (deja, true),
+        200 => (0, false),
+        416 if deja > 0 => return Ok(deja), // deja complet
+        s => return Err(format!("reponse HTTP {s}")),
+    };
+    let total = recu + longueur;
+    let mut f = std::fs::OpenOptions::new().create(true).write(true).append(reprise).truncate(!reprise).open(dest)
+        .map_err(|e| format!("ecriture de {} impossible ({e})", dest.display()))?;
+    let mut buf = vec![0u8; 1024 * 1024];
+    let mut dernier = 0u64;
+    progres(recu, total);
+    loop {
+        let mut n = 0u32;
+        if unsafe { WinHttpReadData(r.r.0, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut n) } == 0 { return Err(last_err("telechargement interrompu")); }
+        if n == 0 { break; }
+        f.write_all(&buf[..n as usize]).map_err(|e| format!("ecriture impossible ({e})"))?;
+        recu += n as u64;
+        if recu - dernier >= 16 * 1024 * 1024 { dernier = recu; progres(recu, total); }
+    }
+    f.flush().map_err(|e| e.to_string())?;
+    progres(recu, total);
+    if total > 0 && recu != total { return Err(format!("telechargement incomplet ({recu} octets sur {total})")); }
+    Ok(recu)
+}
+
 /// Interroge GitHub : Some(release) si une version plus recente existe.
 pub fn verifier() -> Result<Option<Release>, String> {
     let body = get(&format!("https://api.github.com/repos/{DEPOT}/releases/latest"), "application/vnd.github+json")?;
