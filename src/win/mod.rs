@@ -6,6 +6,7 @@ pub mod backup;
 pub mod browsers;
 pub mod imprimantes;
 pub mod mail;
+pub mod majwin;
 pub mod pst;
 pub mod raccourcis;
 pub mod restore;
@@ -31,6 +32,8 @@ pub enum Msg {
     Ping(bool),
     /// Resultat du ping du NAS de l EHPAD (192.168.1.15).
     PingNas(bool),
+    /// Etat de la mise a jour Windows 11 du disque (texte court, niveau 0 info / 1 ok / 2 en cours / 3 erreur).
+    WinMaj(String, u8),
 }
 
 /// Contexte d'execution : journal (interface + fichier) et compteur d'erreurs.

@@ -78,6 +78,13 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   **Computer** et le **User name** affiches par la Connexion Bureau a distance (utilisateur memorise
   par Windows si le fichier n'en contient pas), plus les valeurs de la fenetre mstsc (`Default.rdp`)
   et l'historique des ordinateurs.
+- **Mise a jour Windows 11 du disque de migration** (au lancement, en arriere-plan) : MigHelper trouve le
+  dossier `Windows 11\Updates` du disque (dont le script de deploiement injecte les `.msu`), lit dans le
+  Microsoft Update Catalog le dernier cumulatif Windows 11 25H2 x64 (build le plus eleve, hors preview)
+  et, s'il est plus recent que celui du disque, le telecharge (reprise si interrompu), verifie son SHA-1
+  (empreinte du nom Microsoft), le met en place puis range l'ancien dans `Updates\old`, qui n'en garde
+  qu'un. Le dossier n'est jamais laisse sans mise a jour ; le prerequis "checkpoint" eventuel est garde.
+  Etat affiche en haut a droite (`Win11 KB... à jour`, pourcentage, ou `non verifie` hors ligne).
 - Sous l'etat de mise a jour, une pastille indique si `10.10.10.26` repond au ping
   (vert = oui, rouge = aucune reponse a 4 pings ; test toutes les 15 s). Juste dessous, meme principe
   pour le **NAS 192.168.1.15** : vert = le NAS de l'EHPAD a deja ete passe sur cette adresse, rouge = son
