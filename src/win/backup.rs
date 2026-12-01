@@ -35,6 +35,16 @@ pub fn run(ctx: &mut Ctx) {
     ctx.log(&format!("=== MIGHELPER SAUVEGARDE - session '{}' - {} ===", env("USERNAME"), sys::now()));
     ctx.log(&format!("Dossier : {}", root.display()));
     if onedrive { ctx.log("Bureau OneDrive detecte : sauvegarde placee dans le profil, hors OneDrive."); }
+    // Poste / session / profil / date : a la restauration, retrouve la sauvegarde AutoBackup (PST).
+    let origine = mighelper_core::pst::Origine {
+        poste: env("COMPUTERNAME"),
+        session: env("USERNAME"),
+        profil: PathBuf::from(env("USERPROFILE")).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        date: date.clone(),
+    };
+    let _ = std::fs::create_dir_all(root.join("_restauration"));
+    let _ = write_txt(&root.join("_restauration").join("origine.txt"), &origine.ecrire());
+    ctx.log(&format!("Poste   : {} (profil {})", origine.poste, origine.profil));
 
     let fav_dir = root.join("Favoris");
     let pwd_dir = root.join("MotsDePasse");

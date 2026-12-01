@@ -27,6 +27,12 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   **nouvelle adresse du NAS** (pre-remplie avec l'ancienne, un champ par serveur), affiche le recapitulatif
   `Z: \\ancienne\Partage -> \\nouvelle\Partage`, monte les lecteurs (`net use /persistent:yes`). En cas
   d'echec : reessayer, ou "Ouvrir le NAS" pour saisir ses identifiants dans Windows.
+- **PST Outlook** (restauration) : MigHelper va directement dans la sauvegarde AutoBackup7Pro de la session
+  (`BACKUP<date><poste><session>rchiveOutlookPST`, poste / session / date notes par la sauvegarde dans
+  `_restaurationorigine.txt`) et copie **tous** les `.pst` dans `DocumentsPST` (profil `PST` si Documents
+  est dans OneDrive), sans rien demander : doublons et fichiers vides ecartes, espace libre verifie,
+  taille de chaque copie controlee. Sans certitude sur la sauvegarde (poste inconnu et pas de dossier
+  MigHelper dans l'archive), rien n'est copie et le journal le signale.
 - **Imprimantes** : la sauvegarde note le modele, le driver et l'**adresse IP** de chaque imprimante. A la
   restauration : imprimantes de serveur (`\\serveur\imprimante`) reconnectees ; imprimantes IP dont le
   modele est au **catalogue** installees automatiquement (driver integre a l'exe, MigHelper relance en
