@@ -66,6 +66,8 @@ struct App {
     maj_etat: MajEtat,
     /// Ping du serveur interne : None = en cours, Some(true) = repond.
     ping: Option<bool>,
+    /// Ping du NAS de l EHPAD (192.168.1.15) : None = en cours, Some(true) = repond.
+    ping_nas: Option<bool>,
     release: Option<Release>,
     hover: Option<Act>,
     tracking: bool,
@@ -177,6 +179,10 @@ fn draw(a: &App, c: &Canvas) {
     let pcol = match a.ping { Some(true) => theme::GREEN, Some(false) => theme::RED, None => theme::DIM };
     c.text(ic, 7, "•", pcol);
     c.text_max(ic + 2, 7, &sys::ip_txt(sys::SERVEUR_INTERNE), 22, pcol);
+    // NAS de l EHPAD : vert = deja passe en 192.168.1.15, rouge = IP du NAS pas encore changee / injoignable
+    let ncol = match a.ping_nas { Some(true) => theme::GREEN, Some(false) => theme::RED, None => theme::DIM };
+    c.text(ic, 8, "•", ncol);
+    c.text_max(ic + 2, 8, &format!("NAS {}", sys::ip_txt(sys::NAS_EHPAD)), 22, ncol);
 
     // Cartes
     draw_card(c, a, Act::Save, CARD1_COL, "1", "SAUVEGARDER", "pré-migration",
@@ -415,6 +421,7 @@ fn engine(hwnd: HWND) {
                 }
                 Msg::MajPrete(exe) => apres.push(Apres::Relancer(exe)),
                 Msg::Ping(ok) => a.ping = Some(ok),
+                Msg::PingNas(ok) => a.ping_nas = Some(ok),
             }
         }
         if !occupe(a) { unsafe { KillTimer(hwnd, TIMER_SPIN); } }
@@ -553,7 +560,7 @@ pub fn run() -> Result<(), String> {
         let file: File = Arc::new(Mutex::new(VecDeque::new()));
         APP.with(|a| *a.borrow_mut() = Some(App {
             fonts, log: Vec::new(), scroll: 0, etape: String::new(), progress: None, en_cours: false, fini: None,
-            dossier: None, maj_txt: "recherche de mise à jour...".into(), maj_etat: MajEtat::Verif, ping: None, release: None,
+            dossier: None, maj_txt: "recherche de mise à jour...".into(), maj_etat: MajEtat::Verif, ping: None, ping_nas: None, release: None,
             hover: None, tracking: false, spin: 0, file: file.clone(),
         }));
 
@@ -576,6 +583,11 @@ pub fn run() -> Result<(), String> {
         let tx_ping = sender(hwnd, file.clone());
         std::thread::spawn(move || loop {
             tx_ping(Msg::Ping(sys::ping(sys::SERVEUR_INTERNE, 4, 1000)));
+            std::thread::sleep(std::time::Duration::from_secs(15));
+        });
+        let tx_nas = sender(hwnd, file.clone());
+        std::thread::spawn(move || loop {
+            tx_nas(Msg::PingNas(sys::ping(sys::NAS_EHPAD, 4, 1000)));
             std::thread::sleep(std::time::Duration::from_secs(15));
         });
         let tx = sender(hwnd, file);
