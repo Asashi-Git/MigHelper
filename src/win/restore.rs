@@ -99,7 +99,7 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     sophos(ctx, &root);
 
     // R6b. Raccourcis du Bureau vers des programmes non installes (remis par AutoBackup) -> retires
-    ctx.step("7/9 Raccourcis inutilisables du Bureau");
+    ctx.step("7/9 Nettoyage du Bureau");
     super::raccourcis::nettoyer(ctx, &root);
 
     // R6. Favoris : fusion de TOUS les navigateurs -> dans Edge (derniere etape a dessein)
