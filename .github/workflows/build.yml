@@ -64,6 +64,20 @@ jobs:
 
       # Version deja publiee : l'exe va dans la prerelease "preview" (build de developpement),
       # ignoree par la mise a jour automatique (qui ne lit que la derniere release stable).
+      # Les anciens fichiers de la preview sont d'abord retires : GitHub compare les noms sans
+      # tenir compte des majuscules (mighelper.exe bloquerait l'envoi de MigHelper.exe).
+      - name: Vider la preview
+        if: github.ref == 'refs/heads/main' && steps.ver.outputs.exists == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = gh release view preview --repo "${{ github.repository }}" --json assets --jq '.assets[].name' 2>$null
+          foreach ($a in $assets) {
+            if ($a) { gh release delete-asset preview "$a" --repo "${{ github.repository }}" -y; Write-Host "retire : $a" }
+          }
+          $global:LASTEXITCODE = 0
+
       - name: Mettre a jour la preview
         if: github.ref == 'refs/heads/main' && steps.ver.outputs.exists == 'true'
         uses: softprops/action-gh-release@v2
