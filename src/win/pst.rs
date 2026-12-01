@@ -1,12 +1,13 @@
-//! Restauration des PST Outlook : copie de TOUS les PST de la session, sauvegardes par AutoBackup7Pro
-//! dans `BACKUP\<date>\<poste>\<session>\archive\OutlookPST`, vers un dossier `PST` du nouveau poste.
+//! PST Outlook : TOUS les PST de la session, sauvegardes par AutoBackup7Pro dans
+//! `BACKUP\<date>\<poste>\<session>\archive\OutlookPST` sur le disque de migration, sont envoyes
+//! DIRECTEMENT du disque vers le NAS de l'EHPAD (`\\192.168.1.15\PST\<session>`) : aucune copie
+//! sur le poste.
 
 use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::NetworkManagement::WNet::{WNetAddConnection2W, WNetCancelConnection2W, NETRESOURCEW, RESOURCETYPE_DISK};
-use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
-use super::sys::{self, env, wide};
+use super::sys::{env, wide};
 use super::{file_name, read_text, walk, Ctx};
 use crate::ui::dialog::{self, Kind};
 use mighelper_core::pst::{self as p, Action, Origine};
@@ -77,69 +78,30 @@ fn trouver(o: &Origine) -> Result<Trouve, String> {
     }
 }
 
-/// Espace libre (octets) du volume de `d`.
-fn espace_libre(d: &Path) -> Option<u64> {
-    let mut libre = 0u64;
-    let ok = unsafe { GetDiskFreeSpaceExW(wide(&d.to_string_lossy()).as_ptr(), &mut libre, std::ptr::null_mut(), std::ptr::null_mut()) };
-    (ok != 0).then_some(libre)
-}
-
-/// Dossier de destination : Documents\PST (profil\PST si Documents est dans OneDrive : pas de synchro de Go de PST).
-fn destination() -> PathBuf {
-    let docs = sys::known_folder(&sys::FOLDERID_Documents).unwrap_or_else(|| PathBuf::from(env("USERPROFILE")).join("Documents"));
-    if docs.to_string_lossy().to_lowercase().contains("onedrive") { PathBuf::from(env("USERPROFILE")).join("PST") } else { docs.join("PST") }
-}
-
-pub fn restaurer(ctx: &mut Ctx, root: &Path) {
-    let o = origine(root);
-    let t = match trouver(&o) {
+/// PST a envoyer : (fichier sur le disque, nom sur le NAS, taille), doublons et vides ecartes,
+/// et le dossier OutlookPST source. None si rien a envoyer (raison dans le journal).
+fn pst_de_la_session(ctx: &mut Ctx, o: &Origine) -> Option<(Vec<(PathBuf, String, u64)>, PathBuf)> {
+    let t = match trouver(o) {
         Ok(t) => t,
-        Err(e) => { ctx.log(&format!("INFO    : PST non recuperes : {e}.")); return; }
+        Err(e) => { ctx.log(&format!("INFO    : PST non envoyes : {e}.")); return None; }
     };
     ctx.log(&format!("PST     : sauvegarde AutoBackup {} / {} / {}", t.date, t.poste, file_name(&t.dossier)));
     let src = t.dossier.join("archive").join("OutlookPST");
     let mut fichiers: Vec<PathBuf> = Vec::new();
     walk(&src, 12, &mut fichiers, &|f: &Path| f.extension().map(|e| e.eq_ignore_ascii_case("pst")).unwrap_or(false));
     fichiers.sort();
-    if fichiers.is_empty() { ctx.log("INFO    : aucun PST dans la sauvegarde de cette session."); return; }
-
+    if fichiers.is_empty() { ctx.log("INFO    : aucun PST dans la sauvegarde de cette session."); return None; }
     let infos: Vec<(String, u64)> = fichiers.iter().map(|f| (file_name(f), std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))).collect();
-    let plan = p::plan_copie(&infos);
-    let dest = destination();
-    if let Err(e) = std::fs::create_dir_all(&dest) { ctx.err(&format!("PST : creation de {} impossible ({e})", dest.display())); return; }
-
-    let a_copier: Vec<(usize, String)> = plan.iter().filter_map(|a| match a { Action::Copier { index, nom } => Some((*index, nom.clone())), _ => None }).collect();
-    let deja = |i: usize, nom: &str| std::fs::metadata(dest.join(nom)).map(|m| m.len() == infos[i].1).unwrap_or(false);
-    let besoin: u64 = a_copier.iter().filter(|(i, n)| !deja(*i, n)).map(|(i, _)| infos[*i].1).sum();
-    for a in &plan {
+    let mut liste = Vec::new();
+    for a in p::plan_copie(&infos) {
         match a {
-            Action::Doublon { index } => ctx.log(&format!("PST     : {} ignore (doublon de la sauvegarde)", infos[*index].0)),
-            Action::Vide { index } => ctx.log(&format!("PST     : {} ignore (fichier vide)", infos[*index].0)),
-            _ => {}
+            Action::Copier { index, nom } => liste.push((fichiers[index].clone(), nom, infos[index].1)),
+            Action::Doublon { index } => ctx.log(&format!("PST     : {} ignore (doublon dans la sauvegarde)", infos[index].0)),
+            Action::Vide { index } => ctx.log(&format!("PST     : {} ignore (fichier vide)", infos[index].0)),
         }
     }
-    ctx.log(&format!("PST     : {} fichier(s), {} a copier -> {}", a_copier.len(), p::taille(besoin), dest.display()));
-    if let Some(libre) = espace_libre(&dest) {
-        // marge de 2 Go pour le systeme
-        if besoin + 2 * 1024 * 1024 * 1024 > libre {
-            ctx.err(&format!("PST : espace insuffisant ({} necessaires, {} libres) : copie annulee, PST a recuperer a la main dans {}", p::taille(besoin), p::taille(libre), src.display()));
-            return;
-        }
-    }
-    let n = a_copier.len();
-    let (mut ok, mut ko) = (0, 0);
-    for (k, (i, nom)) in a_copier.iter().enumerate() {
-        let (orig, taille) = (&fichiers[*i], infos[*i].1);
-        if deja(*i, nom) { ok += 1; ctx.ok(&format!("PST {}/{n} : {nom} deja present", k + 1)); continue; }
-        ctx.log(&format!("PST {}/{n} : copie de {nom} ({})...", k + 1, p::taille(taille)));
-        let cible = dest.join(nom);
-        match std::fs::copy(orig, &cible) {
-            Ok(c) if c == taille => { ok += 1; ctx.ok(&format!("PST {}/{n} : {nom}", k + 1)); }
-            Ok(c) => { ko += 1; let _ = std::fs::remove_file(&cible); ctx.err(&format!("PST {nom} : copie incomplete ({c} octets sur {taille})")); }
-            Err(e) => { ko += 1; let _ = std::fs::remove_file(&cible); ctx.err(&format!("PST {nom} : {e}")); }
-        }
-    }
-    ctx.log(&format!("PST     : {ok} copie(s) dans {}{}", dest.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
+    if liste.is_empty() { ctx.log("INFO    : aucun PST a envoyer (tous vides)."); return None; }
+    Some((liste, src))
 }
 
 // ------------------------------- Envoi sur le NAS -------------------------------
@@ -162,21 +124,17 @@ fn deconnecter(partage: &str) {
     unsafe { WNetCancelConnection2W(wide(partage).as_ptr(), 0, 1); }
 }
 
-/// Derniere etape de la restauration : envoie les PST du dossier PST local dans
-/// \\192.168.1.15\PST\<session> (compte dsi, mot de passe demande une fois si necessaire).
+/// Derniere etape de la restauration : envoie tous les PST de la session, DIRECTEMENT depuis le
+/// disque de migration, dans \\192.168.1.15\PST\<session> (compte dsi, mot de passe demande une fois).
 pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
-    let local = destination();
-    let mut pst: Vec<PathBuf> = std::fs::read_dir(&local).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|f| f.is_file() && f.extension().map(|e| e.eq_ignore_ascii_case("pst")).unwrap_or(false)).collect();
-    pst.sort();
-    if pst.is_empty() { ctx.log("INFO    : aucun PST a envoyer sur le NAS."); return; }
     let o = origine(root);
+    let Some((pst, local)) = pst_de_la_session(ctx, &o) else { return };
     let session = if o.session.trim().is_empty() { env("USERNAME") } else { o.session.trim().to_string() };
     let session: String = session.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let partage = format!(r"\\{NAS}\{PARTAGE}");
     let cible = PathBuf::from(format!(r"{partage}\{session}"));
-    let total: u64 = pst.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)).sum();
-    ctx.log(&format!("NAS     : {} PST ({}) -> {}", pst.len(), p::taille(total), cible.display()));
+    let total: u64 = pst.iter().map(|(_, _, t)| *t).sum();
+    ctx.log(&format!("NAS     : {} PST ({}) du disque -> {}", pst.len(), p::taille(total), cible.display()));
 
     // Acces deja possible (identifiants Windows deja enregistres) : pas de mot de passe.
     let mut connecte = false;
@@ -248,10 +206,9 @@ pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
 
     let n = pst.len();
     let (mut ok, mut ko) = (0, 0);
-    for (k, f) in pst.iter().enumerate() {
-        let nom = file_name(f);
-        let taille = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
-        let dest = cible.join(&nom);
+    for (k, (f, nom, taille)) in pst.iter().enumerate() {
+        let taille = *taille;
+        let dest = cible.join(nom);
         if std::fs::metadata(&dest).map(|m| m.len() == taille).unwrap_or(false) { ok += 1; ctx.ok(&format!("NAS {}/{n} : {nom} deja present", k + 1)); continue; }
         ctx.log(&format!("NAS {}/{n} : envoi de {nom} ({})...", k + 1, p::taille(taille)));
         match std::fs::copy(f, &dest) {
