@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::dialog::{self, Kind, WM_MOUSELEAVE};
 use super::grid::{self, Canvas, Fonts};
 use super::{dark_frame, hinstance, mouse_xy, theme, BANNER};
-use crate::win::{autobackup, backup, restore, sys, update, Ctx, Msg};
+use crate::win::{autobackup, backup, pst, restore, sys, update, Ctx, Msg};
 use mighelper_core::version::Release;
 
 const CLASS: &str = "MigHelperMain";
@@ -39,16 +39,18 @@ const LOG_H: i32 = 15;
 const LOG_COL: i32 = 2;
 const LOG_W: i32 = 96;
 const BAR_ROW: i32 = 34;
-const BTN_FOLDER: &str = "[ o ] ouvrir le dossier";
+const BTN_FOLDER: &str = "[ o ] dossier";
 const BTN_QUIT: &str = "[ q ] quitter";
 const BTN_FULL: &str = "[ a ] Lancer AutoBackup7Pro";
-const FULL_COL: i32 = 28;
-const UPDATE_COL: i32 = 57;
+const FULL_COL: i32 = 17;
+const BTN_PST: &str = "[ p ] PST → NAS";
+const PST_COL: i32 = 46;
+const UPDATE_COL: i32 = 63;
 
 type File = Arc<Mutex<VecDeque<Msg>>>;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Act { Save, Restore, Full, Folder, Update, Quit }
+enum Act { Save, Restore, Full, Pst, Folder, Update, Quit }
 
 #[derive(PartialEq)]
 enum MajEtat { Verif, AJour, Dispo, HorsLigne, EnCours }
@@ -96,6 +98,7 @@ fn hits(a: &App) -> Vec<Hit> {
         Hit { act: Act::Restore, col: CARD2_COL, row: CARD_ROW, w: CARD_W, h: CARD_H, enabled: libre },
         Hit { act: Act::Folder, col: 2, row: BAR_ROW, w: BTN_FOLDER.len() as i32, h: 1, enabled: a.dossier.is_some() && !a.en_cours },
         Hit { act: Act::Full, col: FULL_COL, row: BAR_ROW, w: BTN_FULL.chars().count() as i32, h: 1, enabled: libre },
+        Hit { act: Act::Pst, col: PST_COL, row: BAR_ROW, w: BTN_PST.chars().count() as i32, h: 1, enabled: libre },
         Hit { act: Act::Quit, col: COLS - 2 - BTN_QUIT.len() as i32, row: BAR_ROW, w: BTN_QUIT.len() as i32, h: 1, enabled: true },
     ];
     if let Some(r) = &a.release {
@@ -103,7 +106,7 @@ fn hits(a: &App) -> Vec<Hit> {
     }
     v
 }
-fn btn_update(r: &Release) -> String { format!("[ u ] mise à jour v{}", r.version) }
+fn btn_update(r: &Release) -> String { format!("[ u ] MAJ v{}", r.version) }
 
 fn hit_at(a: &App, x: i32, y: i32) -> Option<Act> {
     let (c, r) = a.fonts.cell_at(x, y);
@@ -253,6 +256,7 @@ fn draw(a: &App, c: &Canvas) {
         None => c.text_max(UPDATE_COL, BAR_ROW, &a.maj_txt, (COLS - 4 - BTN_QUIT.len() as i32 - UPDATE_COL) as usize, theme::FAINT),
     }
     draw_button(c, a, Act::Full, FULL_COL, BTN_FULL, theme::FG);
+    draw_button(c, a, Act::Pst, PST_COL, BTN_PST, theme::FG);
     draw_button(c, a, Act::Quit, COLS - 2 - BTN_QUIT.len() as i32, BTN_QUIT, theme::FG);
 }
 
@@ -265,7 +269,7 @@ fn sender(hwnd: HWND, file: File) -> Box<dyn Fn(Msg) + Send> {
     })
 }
 
-enum Mode { Sauvegarde, Restauration(PathBuf), Complete }
+enum Mode { Sauvegarde, Restauration(PathBuf), Complete, Pst(PathBuf) }
 
 fn start(hwnd: HWND, mode: Mode) {
     let file = with(|a| {
@@ -294,6 +298,15 @@ fn start(hwnd: HWND, mode: Mode) {
                 let d = autobackup::sauvegarde_complete(&mut ctx, None, &sys::today());
                 ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
                 ctx.done(d);
+            }
+            Mode::Pst(root) => {
+                // PST de la session (sauvegarde AutoBackup du disque) -> NAS, sans restauration complete.
+                ctx.log_file = Some(root.join(format!("_envoi_pst_{}.txt", sys::today())));
+                ctx.log(&format!("=== ENVOI DES PST SUR LE NAS - sauvegarde {} - {} ===", root.display(), sys::now()));
+                ctx.step("1/1 PST vers le NAS");
+                pst::envoyer_nas(&mut ctx, &root);
+                ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
+                ctx.done(Some(root));
             }
         }));
         if r.is_err() {
@@ -327,14 +340,16 @@ unsafe fn browse(hwnd: HWND) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..n]))).filter(|p| p.is_dir())
 }
 
-fn choisir_sauvegarde(hwnd: HWND) -> Option<PathBuf> {
+/// Dossier de sauvegarde MigHelper (DOMIDEP-<session>) : propose ceux trouves, sinon selection manuelle.
+/// `question` : ex. "Restaurer cette sauvegarde".
+fn choisir_sauvegarde(hwnd: HWND, titre: &str, question: &str) -> Option<PathBuf> {
     let c = restore::candidats();
-    if c.len() == 1 && dialog::show("Restauration", &format!("Sauvegarde trouvée :\n\n    {}\n\nRestaurer cette sauvegarde ?", c[0].display()), Kind::Ask) {
+    if c.len() == 1 && dialog::show(titre, &format!("Sauvegarde trouvée :\n\n    {}\n\n{question} ?", c[0].display()), Kind::Ask) {
         return Some(c[0].clone());
     }
     if c.len() > 1 {
         for p in &c {
-            if dialog::show("Restauration", &format!("Plusieurs sauvegardes trouvées ({}).\n\nRestaurer celle-ci ?\n\n    {}", c.len(), p.display()), Kind::Ask) {
+            if dialog::show(titre, &format!("Plusieurs sauvegardes trouvées ({}).\n\n{question} ?\n\n    {}", c.len(), p.display()), Kind::Ask) {
                 return Some(p.clone());
             }
         }
@@ -370,10 +385,11 @@ fn perform(hwnd: HWND, act: Act) {
     if !with(|a| enabled(a, act)).unwrap_or(false) { return; }
     match act {
         Act::Save => start(hwnd, Mode::Sauvegarde),
-        Act::Restore => { if let Some(root) = choisir_sauvegarde(hwnd) { start(hwnd, Mode::Restauration(root)); } }
+        Act::Restore => { if let Some(root) = choisir_sauvegarde(hwnd, "Restauration", "Restaurer cette sauvegarde") { start(hwnd, Mode::Restauration(root)); } }
         Act::Folder => { if let Some(Some(d)) = with(|a| a.dossier.clone()) { sys::open_folder(&d); } }
         Act::Update => lancer_maj(hwnd),
         Act::Full => start(hwnd, Mode::Complete),
+        Act::Pst => { if let Some(root) = choisir_sauvegarde(hwnd, "Envoi des PST sur le NAS", "Utiliser cette sauvegarde") { start(hwnd, Mode::Pst(root)); } }
         Act::Quit => {
             let busy = with(|a| occupe(a)).unwrap_or(false);
             if !busy || dialog::show("MigHelper", "Une opération est en cours. Quitter quand même ?", Kind::Ask) {
@@ -492,6 +508,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some('o') => Some(Act::Folder),
                 Some('u') => Some(Act::Update),
                 Some('a') => Some(Act::Full),
+                Some('p') => Some(Act::Pst),
                 Some('q') => Some(Act::Quit),
                 _ => None,
             };

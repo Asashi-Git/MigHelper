@@ -14,6 +14,9 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   MigHelper ; sur la derniere session, lancer AutoBackup7Pro).
 - **[ a ] Lancer AutoBackup7Pro** (barre du bas) : AutoBackup7Pro + verification seuls, sans
   sauvegarde de session (ex. depuis la session `dsi` quand AutoBackup ne se lance pas ailleurs).
+- **[ p ] PST → NAS** (barre du bas) : envoie seulement les PST de la session sur le NAS
+  (`\\192.168.1.15\PST\<session>`, compte `dsi`), sans restauration complete : utile quand la
+  sauvegarde AutoBackup est deja faite. Meme choix du dossier de sauvegarde que la restauration.
 - **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
   de l'exe, sinon selection manuelle), applique le theme Windows 11 **Glow** et une image sombre
   sur l'ecran de verrouillage, puis mots de passe / identifiants (assistes), lecteurs
@@ -139,4 +142,4 @@ Au lancement, l'app interroge `api.github.com/repos/Asashi-Git/MigHelper/release
 apparait : telechargement de `MigHelper.exe`, controle (en-tete MZ + taille), remplacement de
 l'exe en place (l'ancien est renomme `.old` puis supprime au demarrage suivant), redemarrage.
 Hors ligne, l'app fonctionne normalement ("Mise a jour non verifiee").
-Le dossier de l'exe doit etre accessible en ecriture (sinon message d'erreur, app inchangee).
+`o` ouvrir le dossier, `a` AutoBackup7Pro, `p` PST vers le NAS, `u` mettre a jour, `q` / `Echap` quitter, molette pour le journal.
