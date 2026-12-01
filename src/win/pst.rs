@@ -5,8 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-use windows_sys::Win32::NetworkManagement::WNet::{WNetAddConnection2W, WNetCancelConnection2W, NETRESOURCEW, RESOURCETYPE_DISK};
-
 use super::sys::{env, wide};
 use super::{file_name, read_text, walk, Ctx};
 use crate::ui::dialog::{self, Kind};
@@ -15,7 +13,7 @@ use mighelper_core::pst::{self as p, Action, Origine};
 /// NAS de l'EHPAD (toujours la meme adresse) et partage des PST.
 pub const NAS: &str = "192.168.1.15";
 const PARTAGE: &str = "PST";
-/// Compte administrateur du NAS utilise pour l'envoi (connexion temporaire, sans lecteur reseau).
+/// Compte administrateur du NAS utilise pour l'envoi (identite reseau seulement, sans lecteur reseau).
 const COMPTE_NAS: &str = "dsi";
 
 /// Sauvegarde AutoBackup de la session trouvee : dossier de session, date et poste.
@@ -105,23 +103,45 @@ fn pst_de_la_session(ctx: &mut Ctx, o: &Origine) -> Option<(Vec<(PathBuf, String
 }
 
 // ------------------------------- Envoi sur le NAS -------------------------------
+//
+// Windows n'accepte qu'UN compte par serveur dans une session : si le poste est deja connecte au
+// NAS avec le compte de l'utilisateur (lecteurs reseau), une connexion "dsi" serait refusee
+// (erreur 1219). L'envoi est donc fait par une copie de MigHelper lancee avec l'identite RESEAU de
+// dsi (CreateProcessWithLogonW + LOGON_NETCREDENTIALS_ONLY, equivalent de "runas /netonly") : sa
+// connexion au NAS est separee de celle de la session, rien n'est monte ni memorise, et les
+// lecteurs de l'utilisateur ne sont pas touches. Le processus enfant ecrit un journal que
+// MigHelper affiche au fil de l'eau.
 
-/// Connexion SMB au partage avec le compte du NAS : sans lettre de lecteur, temporaire (non restauree
-/// a l'ouverture de session), identifiants jamais memorises, coupee a la fin de l'envoi. Renvoie le code Windows.
-fn connecter(partage: &str, compte: &str, mdp: &str) -> u32 {
-    let mut distant = wide(partage);
-    let (u, m) = (wide(compte), wide(mdp));
-    unsafe {
-        let mut r: NETRESOURCEW = std::mem::zeroed();
-        r.dwType = RESOURCETYPE_DISK;
-        r.lpRemoteName = distant.as_mut_ptr();
-        const CONNECT_TEMPORARY: u32 = 4;
-        WNetAddConnection2W(&r, m.as_ptr(), u.as_ptr(), CONNECT_TEMPORARY)
+/// Argument du processus d'envoi (identite reseau dsi).
+pub const ARG_ENVOI: &str = "--envoyer-pst-nas";
+
+/// Etat renvoye par le processus d'envoi (premiere ligne "ETAT|...").
+fn etat_erreur(code: Option<i32>) -> &'static str {
+    match code {
+        Some(1326) | Some(86) | Some(1327) | Some(1330) | Some(1331) | Some(1909) => "MDP",
+        Some(67) => "PARTAGE",
+        Some(5) => "DROITS",
+        Some(53) | Some(51) | Some(64) | Some(1231) | Some(1203) | Some(121) => "INJOIGNABLE",
+        _ => "AUTRE",
     }
 }
 
-fn deconnecter(partage: &str) {
-    unsafe { WNetCancelConnection2W(wide(partage).as_ptr(), 0, 1); }
+/// Lance MigHelper avec l'identite reseau de dsi. Renvoie le handle du processus.
+fn lancer_netonly(args: &str, mdp: &str) -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
+    use windows_sys::Win32::System::Threading::{CreateProcessWithLogonW, CREATE_NO_WINDOW, LOGON_NETCREDENTIALS_ONLY, PROCESS_INFORMATION, STARTUPINFOW};
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = wide(&format!("\"{}\" {args}", exe.display()));
+    let (u, d, m, app) = (wide(COMPTE_NAS), wide(NAS), wide(mdp), wide(&exe.to_string_lossy()));
+    unsafe {
+        let mut si: STARTUPINFOW = std::mem::zeroed();
+        si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
+        let ok = CreateProcessWithLogonW(u.as_ptr(), d.as_ptr(), m.as_ptr(), LOGON_NETCREDENTIALS_ONLY, app.as_ptr(),
+            cmd.as_mut_ptr(), CREATE_NO_WINDOW, std::ptr::null(), std::ptr::null(), &si, &mut pi);
+        if ok == 0 { return Err(std::io::Error::last_os_error().to_string()); }
+        windows_sys::Win32::Foundation::CloseHandle(pi.hThread);
+        Ok(pi.hProcess)
+    }
 }
 
 /// Derniere etape de la restauration : envoie tous les PST de la session, DIRECTEMENT depuis le
@@ -148,113 +168,155 @@ pub fn tester_nas(ctx: &mut Ctx, dossier: &Path, session: &str, conserver: bool)
 }
 
 fn envoyer(ctx: &mut Ctx, pst: &[(PathBuf, String, u64)], local: &Path, session: &str, nettoyer: bool) {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
     let session: String = session.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
-    let partage = format!(r"\\{NAS}\{PARTAGE}");
-    let cible = PathBuf::from(format!(r"{partage}\{session}"));
+    let cible = PathBuf::from(format!(r"\\{NAS}\{PARTAGE}\{session}"));
     let total: u64 = pst.iter().map(|(_, _, t)| *t).sum();
     ctx.log(&format!("NAS     : {} PST ({}) du disque -> {}", pst.len(), p::taille(total), cible.display()));
 
-    // Acces deja possible (identifiants Windows deja enregistres) : pas de mot de passe.
-    let mut connecte = false;
-    if std::fs::create_dir_all(&cible).is_err() {
-        let a_la_main = |ctx: &mut Ctx, raison: &str| {
-            ctx.log(&format!("A VERIFIER: PST non envoyes sur le NAS ({raison})"));
-            ctx.log(&format!("            a copier a la main de {} vers {}", local.display(), cible.display()));
-        };
-        let demande = format!("Envoi des PST de la session sur le NAS :\n  {}\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :", cible.display());
-        let mut msg = demande.clone();
-        // Mot de passe garde en memoire le temps de l'etape (reessais sans le redemander), jamais ecrit.
-        let mut mdp: Option<String> = None;
-        loop {
-            if mdp.is_none() {
-                match dialog::saisir_mdp(&format!("NAS - compte {COMPTE_NAS}"), &msg) {
-                    Some(m) => mdp = Some(m),
-                    None => { a_la_main(ctx, "annule"); return; }
-                }
-            }
-            let code = connecter(&partage, COMPTE_NAS, mdp.as_deref().unwrap_or(""));
-            // Le partage PST absent, ou dsi sans droits : le technicien corrige sur le NAS puis reessaie.
-            let corriger = |titre: &str, texte: String| dialog::choose(titre, &texte, Kind::Warn, &["Reessayer", "Passer"], 1) == 0;
-            match code {
-                0 => {
-                    connecte = true;
-                    match std::fs::create_dir_all(&cible) {
-                        Ok(()) => break,
-                        Err(e) => {
-                            deconnecter(&partage);
-                            connecte = false;
-                            if corriger("NAS - droits du compte dsi", format!(
-                                "Le compte « {COMPTE_NAS} » ne peut pas ecrire dans \\\\{NAS}\\{PARTAGE} :\n  {e}\n\n» Sur le NAS, donnez a « {COMPTE_NAS} » les droits LECTURE et ECRITURE\n  sur le dossier partage « {PARTAGE} ».\n» Puis cliquez « Reessayer »."))
-                            { continue; }
-                            a_la_main(ctx, &format!("droits du compte {COMPTE_NAS} sur {PARTAGE}"));
-                            return;
-                        }
-                    }
-                }
-                86 | 1326 => { mdp = None; msg = format!("[x] Mot de passe refuse par le NAS.\n\n{demande}"); }
-                5 => {
-                    if corriger("NAS - droits du compte dsi", format!(
-                        "Acces refuse au dossier partage \\\\{NAS}\\{PARTAGE} pour le compte « {COMPTE_NAS} ».\n\n» Sur le NAS, donnez a « {COMPTE_NAS} » les droits LECTURE et ECRITURE\n  sur le dossier partage « {PARTAGE} ».\n» Puis cliquez « Reessayer »."))
-                    { continue; }
-                    a_la_main(ctx, &format!("acces refuse a {PARTAGE} pour {COMPTE_NAS}"));
-                    return;
-                }
-                67 => {
-                    // Un dossier PARTAGE du NAS ne se cree pas depuis Windows (meme en admin) : interface du NAS.
-                    if corriger("NAS - dossier PST absent", format!(
-                        "Le dossier partage « {PARTAGE} » n'existe pas sur le NAS ({NAS}).\n\n» Creez-le depuis l'interface d'administration du NAS (dossier partage « {PARTAGE} »).\n» Donnez au compte « {COMPTE_NAS} » les droits LECTURE et ECRITURE dessus.\n» Puis cliquez « Reessayer »."))
-                    { continue; }
-                    a_la_main(ctx, &format!("dossier partage {PARTAGE} absent du NAS"));
-                    return;
-                }
-                1219 => {
-                    // Une connexion existe deja vers ce NAS avec d'autres identifiants (ex. lecteurs reseau).
-                    a_la_main(ctx, &format!("poste deja connecte au NAS {NAS} avec un autre compte, lecteurs reseau ?"));
-                    return;
-                }
-                53 | 1231 | 1203 => { a_la_main(ctx, &format!("NAS {NAS} injoignable, code {code}")); return; }
-                c => {
-                    ctx.err(&format!("NAS : connexion impossible ({}, code {c})", std::io::Error::from_raw_os_error(c as i32)));
-                    a_la_main(ctx, "connexion impossible");
-                    return;
-                }
+    // Plan (sans mot de passe) et journal du processus d'envoi.
+    let dir = std::env::temp_dir().join("MigHelper");
+    let _ = std::fs::create_dir_all(&dir);
+    let (fplan, fjournal) = (dir.join("pst_plan.txt"), dir.join("pst_journal.txt"));
+    let mut plan = format!("cible={}\nnettoyer={}\n", cible.display(), if nettoyer { 1 } else { 0 });
+    for (src, nom, taille) in pst { plan.push_str(&format!("{taille}\t{nom}\t{}\n", src.display())); }
+    if let Err(e) = std::fs::write(&fplan, plan) { ctx.err(&format!("NAS : ecriture du plan impossible ({e})")); return; }
+    let args = format!("{ARG_ENVOI} \"{}\" --sortie \"{}\"", fplan.display(), fjournal.display());
+
+    let a_la_main = |ctx: &mut Ctx, raison: &str| {
+        ctx.log(&format!("A VERIFIER: PST non envoyes sur le NAS ({raison})"));
+        ctx.log(&format!("            a copier a la main de {} vers {}", local.display(), cible.display()));
+    };
+    let corriger = |titre: &str, texte: String| dialog::choose(titre, &texte, Kind::Warn, &["Reessayer", "Passer"], 1) == 0;
+    let demande = format!("Envoi des PST de la session sur le NAS :\n  {}\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :", cible.display());
+    let mut msg = demande.clone();
+    // Mot de passe garde en memoire le temps de l'etape (reessais sans le redemander), jamais ecrit.
+    let mut mdp: Option<String> = None;
+    loop {
+        if mdp.is_none() {
+            match dialog::saisir_mdp(&format!("NAS - compte {COMPTE_NAS}"), &msg) {
+                Some(m) => mdp = Some(m),
+                None => { a_la_main(ctx, "annule"); break; }
             }
         }
+        let _ = std::fs::remove_file(&fjournal);
+        let h = match lancer_netonly(&args, mdp.as_deref().unwrap_or("")) {
+            Ok(h) => h,
+            Err(e) => { ctx.err(&format!("NAS : lancement de l'envoi avec le compte {COMPTE_NAS} impossible ({e})")); a_la_main(ctx, "lancement impossible"); break; }
+        };
+        // Journal du processus d'envoi, affiche au fil de l'eau.
+        let mut lu = 0usize;
+        let mut etat = String::new();
+        let mut lire = |ctx: &mut Ctx, etat: &mut String| {
+            let Ok(t) = std::fs::read_to_string(&fjournal) else { return };
+            let Some(fin) = t.rfind('\n') else { return };
+            if fin + 1 <= lu { return; }
+            for l in t[lu..fin].lines() {
+                let mut c = l.splitn(2, '|');
+                let (k, v) = (c.next().unwrap_or(""), c.next().unwrap_or(""));
+                match k {
+                    "ETAT" => *etat = v.to_string(),
+                    "OK" => ctx.ok(v),
+                    "ERREUR" => ctx.err(v),
+                    "LOG" => ctx.log(v),
+                    _ => {}
+                }
+            }
+            lu = fin + 1;
+        };
+        loop {
+            let fini = unsafe { WaitForSingleObject(h, 500) } == WAIT_OBJECT_0;
+            lire(ctx, &mut etat);
+            if fini { break; }
+        }
+        unsafe { CloseHandle(h); }
+        let (code, detail) = match etat.split_once('|') { Some((a, b)) => (a.to_string(), b.to_string()), None => (etat.clone(), String::new()) };
+        match code.as_str() {
+            "OK" => break,
+            "MDP" => { mdp = None; msg = format!("[x] Mot de passe refuse par le NAS.\n\n{demande}"); }
+            "PARTAGE" => {
+                // Un dossier PARTAGE du NAS ne se cree pas depuis Windows (meme en admin) : interface du NAS.
+                if corriger("NAS - dossier PST absent", format!(
+                    "Le dossier partage « {PARTAGE} » n'existe pas sur le NAS ({NAS}).\n\n» Creez-le depuis l'interface d'administration du NAS (dossier partage « {PARTAGE} »).\n» Donnez au compte « {COMPTE_NAS} » les droits LECTURE et ECRITURE dessus.\n» Puis cliquez « Reessayer »."))
+                { continue; }
+                a_la_main(ctx, &format!("dossier partage {PARTAGE} absent du NAS"));
+                break;
+            }
+            "DROITS" => {
+                if corriger("NAS - droits du compte dsi", format!(
+                    "Le compte « {COMPTE_NAS} » ne peut pas ecrire dans \\\\{NAS}\\{PARTAGE}.\n\n» Sur le NAS, donnez a « {COMPTE_NAS} » les droits LECTURE et ECRITURE\n  sur le dossier partage « {PARTAGE} ».\n» Puis cliquez « Reessayer »."))
+                { continue; }
+                a_la_main(ctx, &format!("droits du compte {COMPTE_NAS} sur {PARTAGE}"));
+                break;
+            }
+            "INJOIGNABLE" => { a_la_main(ctx, &format!("NAS {NAS} injoignable : {detail}")); break; }
+            "" => { ctx.err("NAS : l'envoi s'est arrete sans resultat"); a_la_main(ctx, "envoi interrompu"); break; }
+            _ => { ctx.err(&format!("NAS : {detail}")); a_la_main(ctx, "erreur d'acces au NAS"); break; }
+        }
     }
+    drop(mdp);
+    let _ = std::fs::remove_file(&fplan);
+    let _ = std::fs::remove_file(&fjournal);
+}
+
+/// Processus d'envoi (identite reseau dsi) : `--envoyer-pst-nas <plan> --sortie <journal>`.
+/// Ecrit "ETAT|..." (acces au NAS) puis le resultat de chaque fichier ("OK|", "ERREUR|", "LOG|").
+pub fn executer_envoi(plan: &Path, sortie: &Path) {
+    use std::io::Write;
+    let Ok(mut j) = std::fs::OpenOptions::new().create(true).append(true).open(sortie) else { return };
+    let mut w = |l: String| { let _ = writeln!(j, "{}", l.replace(['\r', '\n'], " ")); let _ = j.flush(); };
+    let texte = read_text(plan).unwrap_or_default();
+    let mut cible = PathBuf::new();
+    let mut nettoyer = false;
+    let mut pst: Vec<(PathBuf, String, u64)> = Vec::new();
+    for l in texte.lines() {
+        if let Some(c) = l.strip_prefix("cible=") { cible = PathBuf::from(c.trim()); continue; }
+        if let Some(n) = l.strip_prefix("nettoyer=") { nettoyer = n.trim() == "1"; continue; }
+        let c: Vec<&str> = l.splitn(3, '\t').collect();
+        if c.len() == 3 { pst.push((PathBuf::from(c[2]), c[1].to_string(), c[0].parse().unwrap_or(0))); }
+    }
+    if cible.as_os_str().is_empty() || pst.is_empty() { w("ETAT|AUTRE|plan d'envoi vide".into()); return; }
+
+    // Acces au NAS (identifiants dsi) : creation du dossier de la session.
+    if let Err(e) = std::fs::create_dir_all(&cible) {
+        w(format!("ETAT|{}|{e}", etat_erreur(e.raw_os_error())));
+        return;
+    }
+    w("ETAT|OK".into());
 
     let n = pst.len();
     let (mut ok, mut ko) = (0, 0);
     for (k, (f, nom, taille)) in pst.iter().enumerate() {
-        let taille = *taille;
         let dest = cible.join(nom);
-        if std::fs::metadata(&dest).map(|m| m.len() == taille).unwrap_or(false) { ok += 1; ctx.ok(&format!("NAS {}/{n} : {nom} deja present", k + 1)); continue; }
-        ctx.log(&format!("NAS {}/{n} : envoi de {nom} ({})...", k + 1, p::taille(taille)));
+        if std::fs::metadata(&dest).map(|m| m.len() == *taille).unwrap_or(false) { ok += 1; w(format!("OK|NAS {}/{n} : {nom} deja present", k + 1)); continue; }
+        w(format!("LOG|NAS {}/{n} : envoi de {nom} ({})...", k + 1, p::taille(*taille)));
         match std::fs::copy(f, &dest) {
-            Ok(c) if c == taille => { ok += 1; ctx.ok(&format!("NAS {}/{n} : {nom}", k + 1)); }
-            Ok(c) => { ko += 1; let _ = std::fs::remove_file(&dest); ctx.err(&format!("NAS {nom} : envoi incomplet ({c} octets sur {taille})")); }
-            Err(e) => { ko += 1; let _ = std::fs::remove_file(&dest); ctx.err(&format!("NAS {nom} : {e}")); }
+            Ok(c) if c == *taille => { ok += 1; w(format!("OK|NAS {}/{n} : {nom}", k + 1)); }
+            Ok(c) => { ko += 1; let _ = std::fs::remove_file(&dest); w(format!("ERREUR|NAS {nom} : envoi incomplet ({c} octets sur {taille})")); }
+            Err(e) => { ko += 1; let _ = std::fs::remove_file(&dest); w(format!("ERREUR|NAS {nom} : {e}")); }
         }
     }
-    ctx.log(&format!("NAS     : {ok} PST envoye(s) dans {}{}", cible.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
+    w(format!("LOG|NAS     : {ok} PST envoye(s) dans {}{}", cible.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
     if nettoyer {
         // Test : relecture de la taille sur le NAS puis suppression de ce qui a ete envoye.
-        for (_, nom, taille) in pst {
+        for (_, nom, taille) in &pst {
             let dest = cible.join(nom);
             match std::fs::metadata(&dest) {
-                Ok(m) => ctx.log(&format!("TEST    : {nom} present sur le NAS ({} octets, attendu {taille})", m.len())),
-                Err(e) => ctx.log(&format!("TEST    : {nom} absent du NAS ({e})")),
+                Ok(m) => w(format!("LOG|TEST    : {nom} present sur le NAS ({} octets, attendu {taille})", m.len())),
+                Err(e) => w(format!("LOG|TEST    : {nom} absent du NAS ({e})")),
             }
             match std::fs::remove_file(&dest) {
-                Ok(()) => ctx.log(&format!("TEST    : {nom} supprime du NAS")),
+                Ok(()) => w(format!("LOG|TEST    : {nom} supprime du NAS")),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => ctx.log(&format!("TEST    : suppression de {nom} impossible ({e})")),
+                Err(e) => w(format!("LOG|TEST    : suppression de {nom} impossible ({e})")),
             }
         }
         // seulement s'il est vide (jamais de suppression recursive sur le NAS)
         match std::fs::remove_dir(&cible) {
-            Ok(()) => ctx.log(&format!("TEST    : dossier {} supprime", cible.display())),
-            Err(e) => ctx.log(&format!("TEST    : dossier {} conserve ({e})", cible.display())),
+            Ok(()) => w(format!("LOG|TEST    : dossier {} supprime", cible.display())),
+            Err(e) => w(format!("LOG|TEST    : dossier {} conserve ({e})", cible.display())),
         }
     }
-    if connecte { deconnecter(&partage); ctx.log("NAS     : connexion fermee"); }
+    w("LOG|NAS     : envoi termine (connexion dsi propre a l'envoi, rien de monte sur le poste)".into());
 }
