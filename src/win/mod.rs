@@ -28,6 +28,8 @@ pub enum Msg {
     MajErreur(String),
     /// Resultat du ping du serveur interne (pastille sous l etat de mise a jour).
     Ping(bool),
+    /// Resultat du ping du NAS de l EHPAD (192.168.1.15).
+    PingNas(bool),
 }
 
 /// Contexte d'execution : journal (interface + fichier) et compteur d'erreurs.
