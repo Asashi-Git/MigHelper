@@ -303,7 +303,7 @@ fn start(hwnd: HWND, mode: Mode) {
                 // PST de la session (sauvegarde AutoBackup du disque) -> NAS, sans restauration complete.
                 ctx.log_file = Some(root.join(format!("_envoi_pst_{}.txt", sys::today())));
                 ctx.log(&format!("=== ENVOI DES PST SUR LE NAS - sauvegarde {} - {} ===", root.display(), sys::now()));
-                ctx.step("1/1 PST vers le NAS");
+                ctx.step("1/1 PST et Thunderbird vers le NAS");
                 pst::envoyer_nas(&mut ctx, &root);
                 ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
                 ctx.done(Some(root));

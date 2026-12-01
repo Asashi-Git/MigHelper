@@ -76,21 +76,27 @@ fn trouver(o: &Origine) -> Result<Trouve, String> {
     }
 }
 
-/// PST a envoyer : (fichier sur le disque, nom sur le NAS, taille), doublons et vides ecartes,
-/// et le dossier OutlookPST source. None si rien a envoyer (raison dans le journal).
+/// Sous-dossier du NAS (dans le dossier de session) ou est copie tout le dossier Thunderbird.
+const DOSSIER_THUNDERBIRD: &str = "Thunderbird";
+
+/// Fichiers a envoyer : (fichier sur le disque, chemin sur le NAS relatif au dossier de session, taille).
+/// - PST de `archive\OutlookPST` (doublons et vides ecartes), a la racine du dossier de session ;
+/// - TOUT le dossier `archive\Thunderbird` (structure conservee) dans `Thunderbird\`.
+/// Renvoie aussi le dossier `archive` source. None si rien a envoyer (raison dans le journal).
 fn pst_de_la_session(ctx: &mut Ctx, o: &Origine) -> Option<(Vec<(PathBuf, String, u64)>, PathBuf)> {
     let t = match trouver(o) {
         Ok(t) => t,
-        Err(e) => { ctx.log(&format!("INFO    : PST non envoyes : {e}.")); return None; }
+        Err(e) => { ctx.log(&format!("INFO    : PST / Thunderbird non envoyes : {e}.")); return None; }
     };
     ctx.log(&format!("PST     : sauvegarde AutoBackup {} / {} / {}", t.date, t.poste, file_name(&t.dossier)));
-    let src = t.dossier.join("archive").join("OutlookPST");
-    let mut fichiers: Vec<PathBuf> = Vec::new();
-    walk(&src, 12, &mut fichiers, &|f: &Path| f.extension().map(|e| e.eq_ignore_ascii_case("pst")).unwrap_or(false));
-    fichiers.sort();
-    if fichiers.is_empty() { ctx.log("INFO    : aucun PST dans la sauvegarde de cette session."); return None; }
-    let infos: Vec<(String, u64)> = fichiers.iter().map(|f| (file_name(f), std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))).collect();
+    let archive = t.dossier.join("archive");
     let mut liste = Vec::new();
+
+    let mut fichiers: Vec<PathBuf> = Vec::new();
+    walk(&archive.join("OutlookPST"), 12, &mut fichiers, &|f: &Path| f.extension().map(|e| e.eq_ignore_ascii_case("pst")).unwrap_or(false));
+    fichiers.sort();
+    if fichiers.is_empty() { ctx.log("INFO    : aucun PST dans la sauvegarde de cette session."); }
+    let infos: Vec<(String, u64)> = fichiers.iter().map(|f| (file_name(f), std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))).collect();
     for a in p::plan_copie(&infos) {
         match a {
             Action::Copier { index, nom } => liste.push((fichiers[index].clone(), nom, infos[index].1)),
@@ -98,9 +104,28 @@ fn pst_de_la_session(ctx: &mut Ctx, o: &Origine) -> Option<(Vec<(PathBuf, String
             Action::Vide { index } => ctx.log(&format!("PST     : {} ignore (fichier vide)", infos[index].0)),
         }
     }
-    if liste.is_empty() { ctx.log("INFO    : aucun PST a envoyer (tous vides)."); return None; }
-    Some((liste, src))
+
+    // Thunderbird : tout le dossier, fichiers vides compris (index, reglages...).
+    let tb = archive.join("Thunderbird");
+    if tb.is_dir() {
+        let mut f: Vec<PathBuf> = Vec::new();
+        walk(&tb, 40, &mut f, &|_: &Path| true);
+        f.sort();
+        let mut total = 0u64;
+        for x in &f {
+            let Ok(rel) = x.strip_prefix(&tb) else { continue };
+            let taille = std::fs::metadata(x).map(|m| m.len()).unwrap_or(0);
+            total += taille;
+            liste.push((x.clone(), format!("{DOSSIER_THUNDERBIRD}\\{}", rel.display()), taille));
+        }
+        ctx.log(&format!("THUNDERB: {} fichier(s), {} dans la sauvegarde", f.len(), p::taille(total)));
+    }
+    if liste.is_empty() { ctx.log("INFO    : ni PST ni Thunderbird a envoyer."); return None; }
+    Some((liste, archive))
 }
+
+/// Fichier du dossier Thunderbird (chemin avec sous-dossiers) plutot qu'un PST.
+fn est_thunderbird(nom: &str) -> bool { nom.starts_with(&format!("{DOSSIER_THUNDERBIRD}\\")) }
 
 // ------------------------------- Envoi sur le NAS -------------------------------
 //
@@ -173,7 +198,11 @@ fn envoyer(ctx: &mut Ctx, pst: &[(PathBuf, String, u64)], local: &Path, session:
     let session: String = session.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let cible = PathBuf::from(format!(r"\\{NAS}\{PARTAGE}\{session}"));
     let total: u64 = pst.iter().map(|(_, _, t)| *t).sum();
-    ctx.log(&format!("NAS     : {} PST ({}) du disque -> {}", pst.len(), p::taille(total), cible.display()));
+    let n_tb = pst.iter().filter(|(_, n, _)| est_thunderbird(n)).count();
+    let quoi = if n_tb == 0 { format!("{} PST", pst.len()) }
+        else if n_tb == pst.len() { format!("dossier Thunderbird ({n_tb} fichiers)") }
+        else { format!("{} PST + dossier Thunderbird ({n_tb} fichiers)", pst.len() - n_tb) };
+    ctx.log(&format!("NAS     : {quoi}, {} du disque -> {}", p::taille(total), cible.display()));
 
     // Plan (sans mot de passe) et journal du processus d'envoi.
     let dir = std::env::temp_dir().join("MigHelper");
@@ -285,9 +314,12 @@ pub fn executer_envoi(plan: &Path, sortie: &Path) {
     }
     w("ETAT|OK".into());
 
-    let n = pst.len();
+    // PST : un message par fichier (gros fichiers). Thunderbird : beaucoup de petits fichiers,
+    // seulement les erreurs et un point d'avancement regulier.
+    let (psts, tbs): (Vec<_>, Vec<_>) = pst.iter().partition(|(_, nom, _)| !est_thunderbird(nom));
+    let n = psts.len();
     let (mut ok, mut ko) = (0, 0);
-    for (k, (f, nom, taille)) in pst.iter().enumerate() {
+    for (k, (f, nom, taille)) in psts.iter().enumerate() {
         let dest = cible.join(nom);
         if std::fs::metadata(&dest).map(|m| m.len() == *taille).unwrap_or(false) { ok += 1; w(format!("OK|NAS {}/{n} : {nom} deja present", k + 1)); continue; }
         w(format!("LOG|NAS {}/{n} : envoi de {nom} ({})...", k + 1, p::taille(*taille)));
@@ -297,7 +329,32 @@ pub fn executer_envoi(plan: &Path, sortie: &Path) {
             Err(e) => { ko += 1; let _ = std::fs::remove_file(&dest); w(format!("ERREUR|NAS {nom} : {e}")); }
         }
     }
-    w(format!("LOG|NAS     : {ok} PST envoye(s) dans {}{}", cible.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
+    if n > 0 { w(format!("LOG|NAS     : {ok} PST envoye(s) dans {}{}", cible.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() })); }
+
+    if !tbs.is_empty() {
+        let nt = tbs.len();
+        let total: u64 = tbs.iter().map(|(_, _, t)| *t).sum();
+        w(format!("LOG|NAS     : envoi du dossier Thunderbird ({nt} fichiers, {}) -> {}", p::taille(total), cible.join(DOSSIER_THUNDERBIRD).display()));
+        let (mut tok, mut tko, mut deja) = (0, 0, 0);
+        for (k, (f, nom, taille)) in tbs.iter().enumerate() {
+            let dest = cible.join(nom);
+            if let Some(d) = dest.parent() {
+                if let Err(e) = std::fs::create_dir_all(d) { tko += 1; w(format!("ERREUR|Thunderbird {nom} : dossier {e}")); continue; }
+            }
+            if std::fs::metadata(&dest).map(|m| m.len() == *taille).unwrap_or(false) { tok += 1; deja += 1; }
+            else {
+                match std::fs::copy(f, &dest) {
+                    Ok(c) if c == *taille => tok += 1,
+                    Ok(c) => { tko += 1; let _ = std::fs::remove_file(&dest); w(format!("ERREUR|Thunderbird {nom} : envoi incomplet ({c} octets sur {taille})")); }
+                    Err(e) => { tko += 1; let _ = std::fs::remove_file(&dest); w(format!("ERREUR|Thunderbird {nom} : {e}")); }
+                }
+            }
+            if (k + 1) % 50 == 0 && k + 1 < nt { w(format!("LOG|Thunderbird : {}/{nt} fichiers...", k + 1)); }
+        }
+        let d = if deja > 0 { format!(" (dont {deja} deja presents)") } else { String::new() };
+        if tko == 0 { w(format!("OK|Thunderbird : {tok}/{nt} fichiers envoyes{d}")); }
+        else { w(format!("ERREUR|Thunderbird : {tok}/{nt} fichiers envoyes{d}, {tko} echec(s)")); }
+    }
     if nettoyer {
         // Test : relecture de la taille sur le NAS puis suppression de ce qui a ete envoye.
         for (_, nom, taille) in &pst {
