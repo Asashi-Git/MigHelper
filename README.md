@@ -66,6 +66,12 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   adresses trouvees** (a verifier : fichiers de configuration du nouveau Outlook, eM Client...), avec la
   source de chaque adresse. Les faux positifs evidents sont ecartes (noms de fichiers, identifiants de
   messages, serveurs Microsoft, no-reply).
+- **Raccourcis du Bureau** (restauration, etape 7/9) : AutoBackup7Pro remet tout le Bureau, y compris les
+  raccourcis de programmes non installes (icones blanches). MigHelper lit la cible de chaque `.lnk` du
+  Bureau et propose de retirer ceux qui visent un **programme** (`.exe`, `.msc`...) **introuvable** sur un
+  disque local. Toujours gardes : cible illisible, reseau / lecteur reseau, cle USB, documents et dossiers,
+  Windows Installer, applications du Store, liens `.url`. Les raccourcis retires sont **deplaces** (pas
+  supprimes) dans le sous-dossier `Raccourcis_retires` du dossier de sauvegarde de la session.
 - **Fichiers RDP** : le recapitulatif `RDP\_rdp_resume_<date>.txt` donne pour chaque fichier le
   **Computer** et le **User name** affiches par la Connexion Bureau a distance (utilisateur memorise
   par Windows si le fichier n'en contient pas), plus les valeurs de la fenetre mstsc (`Default.rdp`)

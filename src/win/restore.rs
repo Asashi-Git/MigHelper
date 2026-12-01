@@ -51,11 +51,11 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     }
 
     // R0. Apparence : theme Glow + ecran de verrouillage sombre
-    ctx.step("1/8 Theme Glow et ecran de verrouillage");
+    ctx.step("1/9 Theme Glow et ecran de verrouillage");
     super::apparence::appliquer(ctx);
 
     // R1. Mots de passe
-    ctx.step("2/8 Import des mots de passe");
+    ctx.step("2/9 Import des mots de passe");
     let csv = files_with_ext(&pwd_dir, "csv");
     if csv.is_empty() {
         ctx.log("INFO    : aucun CSV de mots de passe a importer");
@@ -73,7 +73,7 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     }
 
     // R2. Identifiants
-    ctx.step("3/8 Identifiants Windows");
+    ctx.step("3/9 Identifiants Windows");
     let crd = files_with_ext(&cred_dir, "crd");
     if let Some(f) = crd.first() {
         ctx.log(&format!("Fichier a restaurer : {}", f.display()));
@@ -86,24 +86,28 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     }
 
     // R3. Lecteurs reseau (apres les identifiants)
-    ctx.step("4/8 Lecteurs reseau");
+    ctx.step("4/9 Lecteurs reseau");
     lecteurs(ctx, &root);
 
     // R4. Imprimantes : modeles du catalogue installes automatiquement (localadmin), le reste liste
-    ctx.step("5/8 Imprimantes");
+    ctx.step("5/9 Imprimantes");
     ctx.log(&format!("Imprimantes : {} modele(s) connu(s) de l'application", super::imprimantes::nb_modeles()));
     super::imprimantes::restaurer(ctx, &root);
 
     // R5. RDP / poste de direction -> Sophos Connect SSO (portail d'entreprise)
-    ctx.step("6/8 Connexions RDP et Sophos Connect SSO");
+    ctx.step("6/9 Connexions RDP et Sophos Connect SSO");
     sophos(ctx, &root);
 
+    // R6b. Raccourcis du Bureau vers des programmes non installes (remis par AutoBackup) -> retires
+    ctx.step("7/9 Raccourcis inutilisables du Bureau");
+    super::raccourcis::nettoyer(ctx, &root);
+
     // R6. Favoris : fusion de TOUS les navigateurs -> dans Edge (derniere etape a dessein)
-    ctx.step("7/8 Favoris");
+    ctx.step("8/9 Favoris");
     favoris(ctx, &fav_dir, &root, &date, &installes);
 
     // R7. PST + dossier Thunderbird de la session envoyes du disque vers le NAS de l'EHPAD (\\192.168.1.15\PST\<session>, compte dsi) : tout a la fin
-    ctx.step("8/8 PST et Thunderbird vers le NAS");
+    ctx.step("9/9 PST et Thunderbird vers le NAS");
     super::pst::envoyer_nas(ctx, &root);
 
     ctx.log("");
