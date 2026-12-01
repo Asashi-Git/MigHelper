@@ -340,7 +340,7 @@ unsafe fn browse(hwnd: HWND) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..n]))).filter(|p| p.is_dir())
 }
 
-/// Dossier de sauvegarde MigHelper (DOMIDEP-<session>) : propose ceux trouves, sinon selection manuelle.
+/// Dossier de sauvegarde MigHelper de la session : propose ceux trouves, sinon selection manuelle.
 /// `question` : ex. "Restaurer cette sauvegarde".
 fn choisir_sauvegarde(hwnd: HWND, titre: &str, question: &str) -> Option<PathBuf> {
     let c = restore::candidats();
