@@ -34,10 +34,12 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   taille de chaque copie controlee. Sans certitude sur la sauvegarde (poste inconnu et pas de dossier
   MigHelper dans l'archive), rien n'est copie et le journal le signale.
   **Tout a la fin** (etape 9/9), les PST sont envoyes sur le NAS de l'EHPAD dans
-  `\\192.168.1.15\PST\<session>` avec le compte `logiqe` (cree sur le NAS a l'arrivee) : mot de passe
-  demande une seule fois, masque, jamais enregistre (connexion temporaire). Fichiers deja presents de
-  meme taille non renvoyes ; en cas d'echec (NAS injoignable, poste deja connecte au NAS avec un autre
-  compte), le journal indique les dossiers source et cible pour une copie a la main.
+  `\\192.168.1.15\PST\<session>` avec le compte `dsi` du NAS : mot de passe demande une seule fois,
+  masque, jamais enregistre. **Aucun lecteur reseau n'est cree** : connexion temporaire sans lettre,
+  coupee a la fin de l'envoi. Le dossier de la session est cree s'il manque ; le dossier partage `PST`
+  lui-meme doit exister sur le NAS (un partage ne se cree pas depuis Windows). Fichiers deja presents de
+  meme taille non renvoyes ; en cas d'echec, le journal indique les dossiers source et cible pour une
+  copie a la main.
 - **Imprimantes** : la sauvegarde note le modele, le driver et l'**adresse IP** de chaque imprimante. A la
   restauration : imprimantes de serveur (`\\serveur\imprimante`) reconnectees ; imprimantes IP dont le
   modele est au **catalogue** installees automatiquement (driver integre a l'exe, MigHelper relance en
