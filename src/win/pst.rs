@@ -14,8 +14,8 @@ use mighelper_core::pst::{self as p, Action, Origine};
 /// NAS de l'EHPAD (toujours la meme adresse) et partage des PST.
 pub const NAS: &str = "192.168.1.15";
 const PARTAGE: &str = "PST";
-/// Compte cree sur le NAS a l'arrivee dans l'EHPAD.
-const COMPTE_NAS: &str = "logiqe";
+/// Compte administrateur du NAS utilise pour l'envoi (connexion temporaire, sans lecteur reseau).
+const COMPTE_NAS: &str = "dsi";
 
 /// Sauvegarde AutoBackup de la session trouvee : dossier de session, date et poste.
 struct Trouve { dossier: PathBuf, date: String, poste: String }
@@ -144,7 +144,8 @@ pub fn restaurer(ctx: &mut Ctx, root: &Path) {
 
 // ------------------------------- Envoi sur le NAS -------------------------------
 
-/// Connexion SMB au partage avec le compte du NAS (temporaire, jamais memorisee). Renvoie le code Windows.
+/// Connexion SMB au partage avec le compte du NAS : sans lettre de lecteur, temporaire (non restauree
+/// a l'ouverture de session), identifiants jamais memorises, coupee a la fin de l'envoi. Renvoie le code Windows.
 fn connecter(partage: &str, compte: &str, mdp: &str) -> u32 {
     let mut distant = wide(partage);
     let (u, m) = (wide(compte), wide(mdp));
@@ -162,7 +163,7 @@ fn deconnecter(partage: &str) {
 }
 
 /// Derniere etape de la restauration : envoie les PST du dossier PST local dans
-/// \\192.168.1.15\PST\<session> (compte logiqe, mot de passe demande une fois si necessaire).
+/// \\192.168.1.15\PST\<session> (compte dsi, mot de passe demande une fois si necessaire).
 pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
     let local = destination();
     let mut pst: Vec<PathBuf> = std::fs::read_dir(&local).into_iter().flatten().flatten().map(|e| e.path())
@@ -182,7 +183,7 @@ pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
     if std::fs::create_dir_all(&cible).is_err() {
         let mut msg = format!("Envoi des PST de la session sur le NAS :\n  {}\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :", cible.display());
         loop {
-            let Some(mdp) = dialog::saisir_mdp("NAS - compte logiqe", &msg) else {
+            let Some(mdp) = dialog::saisir_mdp(&format!("NAS - compte {COMPTE_NAS}"), &msg) else {
                 ctx.log(&format!("A VERIFIER: PST non envoyes sur le NAS (annule) : a copier a la main de {} vers {}", local.display(), cible.display()));
                 return;
             };
@@ -197,8 +198,14 @@ pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
                     ctx.log(&format!("            A copier a la main de {} vers {}", local.display(), cible.display()));
                     return;
                 }
-                53 | 67 | 1231 | 1203 => {
-                    ctx.log(&format!("A VERIFIER: NAS {NAS} ou partage {PARTAGE} injoignable (code {code}) : PST a copier a la main de {} vers {}", local.display(), cible.display()));
+                67 => {
+                    // Un dossier PARTAGE du NAS ne se cree pas depuis Windows (meme en admin) : interface du NAS.
+                    ctx.log(&format!("A VERIFIER: le dossier partage « {PARTAGE} » n'existe pas sur le NAS {NAS} : le creer depuis l'interface du NAS,"));
+                    ctx.log(&format!("            puis copier les PST de {} vers {}", local.display(), cible.display()));
+                    return;
+                }
+                53 | 1231 | 1203 => {
+                    ctx.log(&format!("A VERIFIER: NAS {NAS} injoignable (code {code}) : PST a copier a la main de {} vers {}", local.display(), cible.display()));
                     return;
                 }
                 c => {
