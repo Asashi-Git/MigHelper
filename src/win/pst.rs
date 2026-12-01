@@ -8,7 +8,7 @@ use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
 use super::sys::{self, env, wide};
 use super::{file_name, read_text, walk, Ctx};
-use crate::ui::dialog;
+use crate::ui::dialog::{self, Kind};
 use mighelper_core::pst::{self as p, Action, Origine};
 
 /// NAS de l'EHPAD (toujours la meme adresse) et partage des PST.
@@ -181,44 +181,68 @@ pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
     // Acces deja possible (identifiants Windows deja enregistres) : pas de mot de passe.
     let mut connecte = false;
     if std::fs::create_dir_all(&cible).is_err() {
-        let mut msg = format!("Envoi des PST de la session sur le NAS :\n  {}\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :", cible.display());
+        let a_la_main = |ctx: &mut Ctx, raison: &str| {
+            ctx.log(&format!("A VERIFIER: PST non envoyes sur le NAS ({raison})"));
+            ctx.log(&format!("            a copier a la main de {} vers {}", local.display(), cible.display()));
+        };
+        let demande = format!("Envoi des PST de la session sur le NAS :\n  {}\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :", cible.display());
+        let mut msg = demande.clone();
+        // Mot de passe garde en memoire le temps de l'etape (reessais sans le redemander), jamais ecrit.
+        let mut mdp: Option<String> = None;
         loop {
-            let Some(mdp) = dialog::saisir_mdp(&format!("NAS - compte {COMPTE_NAS}"), &msg) else {
-                ctx.log(&format!("A VERIFIER: PST non envoyes sur le NAS (annule) : a copier a la main de {} vers {}", local.display(), cible.display()));
-                return;
-            };
-            let code = connecter(&partage, COMPTE_NAS, &mdp);
-            drop(mdp);
+            if mdp.is_none() {
+                match dialog::saisir_mdp(&format!("NAS - compte {COMPTE_NAS}"), &msg) {
+                    Some(m) => mdp = Some(m),
+                    None => { a_la_main(ctx, "annule"); return; }
+                }
+            }
+            let code = connecter(&partage, COMPTE_NAS, mdp.as_deref().unwrap_or(""));
+            // Le partage PST absent, ou dsi sans droits : le technicien corrige sur le NAS puis reessaie.
+            let corriger = |titre: &str, texte: String| dialog::choose(titre, &texte, Kind::Warn, &["Reessayer", "Passer"], 1) == 0;
             match code {
-                0 => { connecte = true; break; }
-                86 | 1326 => { msg = format!("[x] Mot de passe refuse par le NAS.\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :"); }
-                1219 => {
-                    // Une connexion existe deja vers ce NAS avec d'autres identifiants (ex. lecteurs reseau).
-                    ctx.log(&format!("A VERIFIER: PST non envoyes : ce poste est deja connecte au NAS {NAS} avec un autre compte (lecteurs reseau ?)."));
-                    ctx.log(&format!("            A copier a la main de {} vers {}", local.display(), cible.display()));
+                0 => {
+                    connecte = true;
+                    match std::fs::create_dir_all(&cible) {
+                        Ok(()) => break,
+                        Err(e) => {
+                            deconnecter(&partage);
+                            connecte = false;
+                            if corriger("NAS - droits du compte dsi", format!(
+                                "Le compte « {COMPTE_NAS} » ne peut pas ecrire dans \\\\{NAS}\\{PARTAGE} :\n  {e}\n\n» Sur le NAS, donnez a « {COMPTE_NAS} » les droits LECTURE et ECRITURE\n  sur le dossier partage « {PARTAGE} ».\n» Puis cliquez « Reessayer »."))
+                            { continue; }
+                            a_la_main(ctx, &format!("droits du compte {COMPTE_NAS} sur {PARTAGE}"));
+                            return;
+                        }
+                    }
+                }
+                86 | 1326 => { mdp = None; msg = format!("[x] Mot de passe refuse par le NAS.\n\n{demande}"); }
+                5 => {
+                    if corriger("NAS - droits du compte dsi", format!(
+                        "Acces refuse au dossier partage \\\\{NAS}\\{PARTAGE} pour le compte « {COMPTE_NAS} ».\n\n» Sur le NAS, donnez a « {COMPTE_NAS} » les droits LECTURE et ECRITURE\n  sur le dossier partage « {PARTAGE} ».\n» Puis cliquez « Reessayer »."))
+                    { continue; }
+                    a_la_main(ctx, &format!("acces refuse a {PARTAGE} pour {COMPTE_NAS}"));
                     return;
                 }
                 67 => {
                     // Un dossier PARTAGE du NAS ne se cree pas depuis Windows (meme en admin) : interface du NAS.
-                    ctx.log(&format!("A VERIFIER: le dossier partage « {PARTAGE} » n'existe pas sur le NAS {NAS} : le creer depuis l'interface du NAS,"));
-                    ctx.log(&format!("            puis copier les PST de {} vers {}", local.display(), cible.display()));
+                    if corriger("NAS - dossier PST absent", format!(
+                        "Le dossier partage « {PARTAGE} » n'existe pas sur le NAS ({NAS}).\n\n» Creez-le depuis l'interface d'administration du NAS (dossier partage « {PARTAGE} »).\n» Donnez au compte « {COMPTE_NAS} » les droits LECTURE et ECRITURE dessus.\n» Puis cliquez « Reessayer »."))
+                    { continue; }
+                    a_la_main(ctx, &format!("dossier partage {PARTAGE} absent du NAS"));
                     return;
                 }
-                53 | 1231 | 1203 => {
-                    ctx.log(&format!("A VERIFIER: NAS {NAS} injoignable (code {code}) : PST a copier a la main de {} vers {}", local.display(), cible.display()));
+                1219 => {
+                    // Une connexion existe deja vers ce NAS avec d'autres identifiants (ex. lecteurs reseau).
+                    a_la_main(ctx, &format!("poste deja connecte au NAS {NAS} avec un autre compte, lecteurs reseau ?"));
                     return;
                 }
+                53 | 1231 | 1203 => { a_la_main(ctx, &format!("NAS {NAS} injoignable, code {code}")); return; }
                 c => {
                     ctx.err(&format!("NAS : connexion impossible ({}, code {c})", std::io::Error::from_raw_os_error(c as i32)));
-                    ctx.log(&format!("            PST a copier a la main de {} vers {}", local.display(), cible.display()));
+                    a_la_main(ctx, "connexion impossible");
                     return;
                 }
             }
-        }
-        if let Err(e) = std::fs::create_dir_all(&cible) {
-            ctx.err(&format!("NAS : creation de {} impossible ({e})", cible.display()));
-            deconnecter(&partage);
-            return;
         }
     }
 
