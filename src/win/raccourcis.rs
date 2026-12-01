@@ -37,37 +37,62 @@ fn programme_absent(lnk: &Path) -> Option<String> {
     Some(chemin)
 }
 
+/// Elements laisses sur le Bureau par la restauration AutoBackup7Pro (noms de son fichier de langue
+/// francais) : dossiers "Liste des logiciels installes" / "Liste des imprimantes" et rapport HTML.
+fn element_autobackup(p: &Path) -> bool {
+    let n = file_name(p).to_lowercase();
+    if p.is_dir() {
+        n == "liste des imprimantes" || n.starts_with("liste des logiciels install")
+    } else {
+        n.starts_with("rapport_de_restauration") && (n.ends_with(".html") || n.ends_with(".htm"))
+    }
+}
+
+/// Deplace `src` dans `dest` (nom libre : "nom (2)..." si deja pris). Fichiers et dossiers.
+fn deplacer(src: &Path, dest: &Path) -> std::io::Result<()> {
+    let nom = file_name(src);
+    let (base, ext) = match (src.is_file(), nom.rfind('.')) { (true, Some(i)) if i > 0 => (nom[..i].to_string(), nom[i..].to_string()), _ => (nom.clone(), String::new()) };
+    let mut cible = dest.join(&nom);
+    let mut i = 2;
+    while cible.exists() { cible = dest.join(format!("{base} ({i}){ext}")); i += 1; }
+    std::fs::rename(src, &cible).or_else(|e| if src.is_file() { std::fs::copy(src, &cible).and_then(|_| std::fs::remove_file(src)) } else { Err(e) })
+}
+
 pub fn nettoyer(ctx: &mut Ctx, root: &Path) {
     let Some(bureau) = sys::known_folder(&sys::FOLDERID_Desktop) else { ctx.log("INFO    : Bureau introuvable"); return; };
-    let mut lnk: Vec<PathBuf> = std::fs::read_dir(&bureau).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false)).collect();
-    lnk.sort();
-    let morts: Vec<(PathBuf, String)> = lnk.iter().filter_map(|l| programme_absent(l).map(|c| (l.clone(), c))).collect();
-    ctx.log(&format!("Bureau  : {} raccourci(s), {} vers un programme non installe", lnk.len(), morts.len()));
-    if morts.is_empty() { return; }
+    let mut tout: Vec<PathBuf> = std::fs::read_dir(&bureau).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    tout.sort();
+    let lnk: Vec<&PathBuf> = tout.iter().filter(|p| p.is_file() && p.extension().map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false)).collect();
+    let morts: Vec<(PathBuf, String)> = lnk.iter().filter_map(|l| programme_absent(l).map(|c| ((*l).clone(), c))).collect();
+    let ab: Vec<PathBuf> = tout.iter().filter(|p| element_autobackup(p)).cloned().collect();
+    ctx.log(&format!("Bureau  : {} raccourci(s), {} vers un programme non installe ; {} element(s) laisse(s) par AutoBackup", lnk.len(), morts.len(), ab.len()));
+    if morts.is_empty() && ab.is_empty() { return; }
 
     let nom = |l: &Path| file_name(l).trim_end_matches(".lnk").trim_end_matches(".LNK").to_string();
-    let liste = morts.iter().map(|(l, c)| format!("  » {}   ({})", nom(l), c)).collect::<Vec<_>>().join("\n");
-    for (l, c) in &morts { ctx.log(&format!("  {} -> {c} (introuvable)", nom(l))); }
-    if dialog::choose("Raccourcis du Bureau", &format!(
-        "{} raccourci(s) du Bureau pointent vers un programme qui n'est pas installe sur ce poste\n(icones blanches) :\n{liste}\n\nIls seront DEPLACES (pas supprimes) dans :\n  {}",
-        morts.len(), root.join(DOSSIER_RETIRES).display()), Kind::Ask, &["Retirer", "Garder"], 1) != 0
-    {
-        ctx.log("INFO    : raccourcis gardes (choix du technicien).");
+    let mut texte = String::new();
+    if !morts.is_empty() {
+        texte.push_str(&format!("{} raccourci(s) vers un programme qui n'est pas installe sur ce poste (icones blanches) :\n", morts.len()));
+        for (l, c) in &morts { texte.push_str(&format!("  » {}   ({})\n", nom(l), c)); ctx.log(&format!("  {} -> {c} (introuvable)", nom(l))); }
+        texte.push('\n');
+    }
+    if !ab.is_empty() {
+        texte.push_str("Elements laisses par la restauration AutoBackup7Pro :\n");
+        for p in &ab { texte.push_str(&format!("  » {}{}\n", file_name(p), if p.is_dir() { "\\" } else { "" })); }
+        texte.push('\n');
+    }
+    texte.push_str(&format!("Ils seront DEPLACES (pas supprimes) dans :\n  {}", root.join(DOSSIER_RETIRES).display()));
+    if dialog::choose("Nettoyage du Bureau", &texte, Kind::Ask, &["Ranger", "Garder"], 1) != 0 {
+        ctx.log("INFO    : Bureau laisse tel quel (choix du technicien).");
         return;
     }
     let dest = root.join(DOSSIER_RETIRES);
-    if let Err(e) = std::fs::create_dir_all(&dest) { ctx.err(&format!("Raccourcis : creation de {} impossible ({e})", dest.display())); return; }
+    if let Err(e) = std::fs::create_dir_all(&dest) { ctx.err(&format!("Bureau : creation de {} impossible ({e})", dest.display())); return; }
     let (mut ok, mut ko) = (0, 0);
-    for (l, _) in &morts {
-        let mut cible = dest.join(file_name(l));
-        let mut i = 2;
-        while cible.exists() { cible = dest.join(format!("{} ({i}).lnk", nom(l))); i += 1; }
-        let r = std::fs::rename(l, &cible).or_else(|_| std::fs::copy(l, &cible).and_then(|_| std::fs::remove_file(l)));
-        match r {
-            Ok(()) => { ok += 1; ctx.ok(&format!("raccourci retire : {}", nom(l))); }
-            Err(e) => { ko += 1; ctx.err(&format!("raccourci {} : {e}", nom(l))); }
+    for p in morts.iter().map(|(l, _)| l).chain(ab.iter()) {
+        match deplacer(p, &dest) {
+            Ok(()) => { ok += 1; ctx.ok(&format!("Bureau : {} range", file_name(p))); }
+            Err(e) => { ko += 1; ctx.err(&format!("Bureau : {} -> {e}", file_name(p))); }
         }
     }
-    ctx.log(&format!("Bureau  : {ok} raccourci(s) retire(s) -> {}{}", dest.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
+    ctx.log(&format!("Bureau  : {ok} element(s) range(s) -> {}{}", dest.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
 }
