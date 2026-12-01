@@ -3,11 +3,19 @@
 
 use std::path::{Path, PathBuf};
 
+use windows_sys::Win32::NetworkManagement::WNet::{WNetAddConnection2W, WNetCancelConnection2W, NETRESOURCEW, RESOURCETYPE_DISK};
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
 use super::sys::{self, env, wide};
 use super::{file_name, read_text, walk, Ctx};
+use crate::ui::dialog;
 use mighelper_core::pst::{self as p, Action, Origine};
+
+/// NAS de l'EHPAD (toujours la meme adresse) et partage des PST.
+pub const NAS: &str = "192.168.1.15";
+const PARTAGE: &str = "PST";
+/// Compte cree sur le NAS a l'arrivee dans l'EHPAD.
+const COMPTE_NAS: &str = "logiqe";
 
 /// Sauvegarde AutoBackup de la session trouvee : dossier de session, date et poste.
 struct Trouve { dossier: PathBuf, date: String, poste: String }
@@ -132,4 +140,95 @@ pub fn restaurer(ctx: &mut Ctx, root: &Path) {
         }
     }
     ctx.log(&format!("PST     : {ok} copie(s) dans {}{}", dest.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
+}
+
+// ------------------------------- Envoi sur le NAS -------------------------------
+
+/// Connexion SMB au partage avec le compte du NAS (temporaire, jamais memorisee). Renvoie le code Windows.
+fn connecter(partage: &str, compte: &str, mdp: &str) -> u32 {
+    let mut distant = wide(partage);
+    let (u, m) = (wide(compte), wide(mdp));
+    unsafe {
+        let mut r: NETRESOURCEW = std::mem::zeroed();
+        r.dwType = RESOURCETYPE_DISK;
+        r.lpRemoteName = distant.as_mut_ptr();
+        const CONNECT_TEMPORARY: u32 = 4;
+        WNetAddConnection2W(&r, m.as_ptr(), u.as_ptr(), CONNECT_TEMPORARY)
+    }
+}
+
+fn deconnecter(partage: &str) {
+    unsafe { WNetCancelConnection2W(wide(partage).as_ptr(), 0, 1); }
+}
+
+/// Derniere etape de la restauration : envoie les PST du dossier PST local dans
+/// \\192.168.1.15\PST\<session> (compte logiqe, mot de passe demande une fois si necessaire).
+pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
+    let local = destination();
+    let mut pst: Vec<PathBuf> = std::fs::read_dir(&local).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|f| f.is_file() && f.extension().map(|e| e.eq_ignore_ascii_case("pst")).unwrap_or(false)).collect();
+    pst.sort();
+    if pst.is_empty() { ctx.log("INFO    : aucun PST a envoyer sur le NAS."); return; }
+    let o = origine(root);
+    let session = if o.session.trim().is_empty() { env("USERNAME") } else { o.session.trim().to_string() };
+    let session: String = session.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    let partage = format!(r"\\{NAS}\{PARTAGE}");
+    let cible = PathBuf::from(format!(r"{partage}\{session}"));
+    let total: u64 = pst.iter().map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)).sum();
+    ctx.log(&format!("NAS     : {} PST ({}) -> {}", pst.len(), p::taille(total), cible.display()));
+
+    // Acces deja possible (identifiants Windows deja enregistres) : pas de mot de passe.
+    let mut connecte = false;
+    if std::fs::create_dir_all(&cible).is_err() {
+        let mut msg = format!("Envoi des PST de la session sur le NAS :\n  {}\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :", cible.display());
+        loop {
+            let Some(mdp) = dialog::saisir_mdp("NAS - compte logiqe", &msg) else {
+                ctx.log(&format!("A VERIFIER: PST non envoyes sur le NAS (annule) : a copier a la main de {} vers {}", local.display(), cible.display()));
+                return;
+            };
+            let code = connecter(&partage, COMPTE_NAS, &mdp);
+            drop(mdp);
+            match code {
+                0 => { connecte = true; break; }
+                86 | 1326 => { msg = format!("[x] Mot de passe refuse par le NAS.\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :"); }
+                1219 => {
+                    // Une connexion existe deja vers ce NAS avec d'autres identifiants (ex. lecteurs reseau).
+                    ctx.log(&format!("A VERIFIER: PST non envoyes : ce poste est deja connecte au NAS {NAS} avec un autre compte (lecteurs reseau ?)."));
+                    ctx.log(&format!("            A copier a la main de {} vers {}", local.display(), cible.display()));
+                    return;
+                }
+                53 | 67 | 1231 | 1203 => {
+                    ctx.log(&format!("A VERIFIER: NAS {NAS} ou partage {PARTAGE} injoignable (code {code}) : PST a copier a la main de {} vers {}", local.display(), cible.display()));
+                    return;
+                }
+                c => {
+                    ctx.err(&format!("NAS : connexion impossible ({}, code {c})", std::io::Error::from_raw_os_error(c as i32)));
+                    ctx.log(&format!("            PST a copier a la main de {} vers {}", local.display(), cible.display()));
+                    return;
+                }
+            }
+        }
+        if let Err(e) = std::fs::create_dir_all(&cible) {
+            ctx.err(&format!("NAS : creation de {} impossible ({e})", cible.display()));
+            deconnecter(&partage);
+            return;
+        }
+    }
+
+    let n = pst.len();
+    let (mut ok, mut ko) = (0, 0);
+    for (k, f) in pst.iter().enumerate() {
+        let nom = file_name(f);
+        let taille = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        let dest = cible.join(&nom);
+        if std::fs::metadata(&dest).map(|m| m.len() == taille).unwrap_or(false) { ok += 1; ctx.ok(&format!("NAS {}/{n} : {nom} deja present", k + 1)); continue; }
+        ctx.log(&format!("NAS {}/{n} : envoi de {nom} ({})...", k + 1, p::taille(taille)));
+        match std::fs::copy(f, &dest) {
+            Ok(c) if c == taille => { ok += 1; ctx.ok(&format!("NAS {}/{n} : {nom}", k + 1)); }
+            Ok(c) => { ko += 1; let _ = std::fs::remove_file(&dest); ctx.err(&format!("NAS {nom} : envoi incomplet ({c} octets sur {taille})")); }
+            Err(e) => { ko += 1; let _ = std::fs::remove_file(&dest); ctx.err(&format!("NAS {nom} : {e}")); }
+        }
+    }
+    if connecte { deconnecter(&partage); }
+    ctx.log(&format!("NAS     : {ok} PST envoye(s) dans {}{}", cible.display(), if ko > 0 { format!(", {ko} echec(s)") } else { String::new() }));
 }

@@ -55,6 +55,8 @@ struct Dlg {
     /// Champ de saisie (dialogue `saisir`) : texte en cours et ligne d'affichage.
     input: Option<String>,
     input_row: i32,
+    /// Saisie masquee (mot de passe) : points a l'affichage.
+    masque: bool,
 }
 
 /// Longueur maximale du champ de saisie.
@@ -130,8 +132,9 @@ fn draw(d: &Dlg, c: &Canvas) {
         c.fill(3, d.input_row, TEXT_W as i32, 1, theme::PANEL);
         c.text(3, d.input_row, "›", theme::ACCENT);
         let visible = TEXT_W - 4;
-        let n = t.chars().count();
-        let vu: String = if n > visible { t.chars().skip(n - visible).collect() } else { t.clone() };
+        let affiche: String = if d.masque { "•".repeat(t.chars().count()) } else { t.clone() };
+        let n = affiche.chars().count();
+        let vu: String = if n > visible { affiche.chars().skip(n - visible).collect() } else { affiche.clone() };
         c.bold(5, d.input_row, &vu, theme::BRIGHT);
         c.text(5 + vu.chars().count() as i32, d.input_row, "█", theme::ACCENT);
     }
@@ -227,23 +230,28 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 /// Affiche un dialogue modal. Renvoie true pour "OK"/"Oui", false pour "Non".
 pub fn show(title: &str, text: &str, kind: Kind) -> bool {
-    if kind == Kind::Ask { choose_ex(title, text, kind, &["  Oui  ", "  Non  "], 1, true, None).0 == 0 }
-    else { choose_ex(title, text, kind, &["   OK   "], 0, false, None); true }
+    if kind == Kind::Ask { choose_ex(title, text, kind, &["  Oui  ", "  Non  "], 1, true, None, false).0 == 0 }
+    else { choose_ex(title, text, kind, &["   OK   "], 0, false, None, false); true }
 }
 
 /// Dialogue modal a boutons libres. Renvoie l'indice du bouton choisi
 /// (`cancel` pour Echap / fermeture). Le premier bouton a le focus.
 pub fn choose(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize) -> usize {
-    choose_ex(title, text, kind, labels, cancel, false, None).0
+    choose_ex(title, text, kind, labels, cancel, false, None, false).0
 }
 
 /// Dialogue de saisie d'une ligne de texte (pre-remplie avec `initial`).
 /// Renvoie Some(texte) sur "Valider" / Entree, None sur "Annuler" / Echap.
 pub fn saisir(title: &str, text: &str, initial: &str) -> Option<String> {
-    choose_ex(title, text, Kind::Ask, &[" Valider ", " Annuler "], 1, false, Some(initial)).1
+    choose_ex(title, text, Kind::Ask, &[" Valider ", " Annuler "], 1, false, Some(initial), false).1
 }
 
-fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize, yes_no: bool, input: Option<&str>) -> (usize, Option<String>) {
+/// Saisie d'un mot de passe (caracteres masques). None sur "Annuler" / Echap.
+pub fn saisir_mdp(title: &str, text: &str) -> Option<String> {
+    choose_ex(title, text, Kind::Ask, &[" Valider ", " Annuler "], 1, false, Some(""), true).1
+}
+
+fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize, yes_no: bool, input: Option<&str>, masque: bool) -> (usize, Option<String>) {
     register();
     let labels: Vec<&str> = if labels.is_empty() { vec!["   OK   "] } else { labels.to_vec() };
     let cancel = cancel.min(labels.len() - 1);
@@ -283,7 +291,7 @@ fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize
 
     let st = Box::into_raw(Box::new(Dlg {
         title: title.to_string(), lines, kind, buttons, cancel, yes_no, btn_row, rows, focus: 0, hover: None, tracking: false, result: None, owner, fonts,
-        input: input.map(str::to_string), input_row,
+        input: input.map(str::to_string), input_row, masque,
     }));
     unsafe {
         if !owner.is_null() { EnableWindow(owner, 0); }
