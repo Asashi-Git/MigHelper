@@ -155,9 +155,45 @@ fn installer(ctx: &mut Ctx, plan: &[Vec<String>], manuel: &mut Vec<String>) {
         if plan.iter().any(|p| p[2].to_lowercase().ends_with(".exe")) {
             "\n\nUn seul mot de passe pour toutes les imprimantes. Les installeurs du fabricant\ns'ouvrent ensuite tous en meme temps : deroulez-les (adresse IP a saisir).\nMigHelper continue la restauration pendant ce temps."
         } else { "" }), Kind::Ask, &["Installer", "Passer"], 1);
-    let a_la_main = |manuel: &mut Vec<String>, raison: &str| for p in plan { manuel.push(format!("{}  ->  {raison}", p[0])); };
-    if choix != 0 { a_la_main(manuel, "installation automatique passee"); return; }
+    if choix != 0 { for p in plan { manuel.push(format!("{}  ->  installation automatique passee", p[0])); } return; }
+    executer_plan(ctx, plan, manuel);
+}
 
+/// Bouton « Imprimantes » de la fenetre principale : lance les drivers du catalogue integre,
+/// au choix (un modele ou tous), avec les droits localadmin, sans sauvegarde ni imprimante a recreer.
+pub fn lancer_drivers(ctx: &mut Ctx) {
+    let cat = imp::lire_catalogue(CATALOGUE);
+    let paquet = pack::lire(PACK).unwrap_or_default();
+    // un modele par fichier (un installeur commun a plusieurs motifs n'est propose qu'une fois)
+    let mut modeles: Vec<&imp::Entree> = Vec::new();
+    for e in &cat {
+        if !paquet.iter().any(|p| p.chemin.eq_ignore_ascii_case(&e.inf)) { ctx.log(&format!("ATTENTION: {} : {} absent de l'application", e.driver, e.inf)); continue; }
+        if !modeles.iter().any(|m| m.inf.eq_ignore_ascii_case(&e.inf)) { modeles.push(e); }
+    }
+    if modeles.is_empty() { ctx.log("INFO    : aucun driver d'imprimante integre a l'application"); return; }
+    let liste = modeles.iter().map(|m| format!("  » {}  ({})", m.driver, m.inf.rsplit('/').next().unwrap_or(&m.inf))).collect::<Vec<_>>().join("\n");
+    let mut boutons: Vec<String> = Vec::new();
+    if modeles.len() > 1 { boutons.push("Tous".into()); }
+    let affiches = modeles.len().min(4);
+    for m in &modeles[..affiches] { boutons.push(m.driver.clone()); }
+    boutons.push("Annuler".into());
+    let labels: Vec<&str> = boutons.iter().map(String::as_str).collect();
+    let choix = dialog::choose("Drivers d'imprimantes", &format!(
+        "Drivers integres a MigHelper :\n{liste}\n\nLequel lancer ? Les droits administrateur sont demandes :\nsaisissez le compte .\\{COMPTE_ADMIN} et son mot de passe dans l'invite Windows.\nL'installeur du fabricant s'ouvre ensuite : deroulez-le (adresse IP de l'imprimante a saisir).{}",
+        if modeles.len() > affiches { "\n(« Tous » pour les modeles sans bouton)" } else { "" }),
+        Kind::Ask, &labels, labels.len() - 1);
+    let tous = modeles.len() > 1 && choix == 0;
+    let index = if modeles.len() > 1 { choix.wrapping_sub(1) } else { choix };
+    let choisis: Vec<&imp::Entree> = if tous { modeles.clone() } else if index < affiches { vec![modeles[index]] } else { ctx.log("INFO    : lancement des drivers annule"); return; };
+    let plan: Vec<Vec<String>> = choisis.iter().map(|m| vec![m.driver.clone(), m.driver.clone(), m.inf.clone(), String::new(), String::new(), String::new(), String::new()]).collect();
+    let mut manuel = Vec::new();
+    executer_plan(ctx, &plan, &mut manuel);
+    for m in &manuel { ctx.log(&format!("A FAIRE : {m}")); }
+}
+
+/// Ecrit le plan, relance MigHelper en administrateur (localadmin) et reporte son journal.
+fn executer_plan(ctx: &mut Ctx, plan: &[Vec<String>], manuel: &mut Vec<String>) {
+    let a_la_main = |manuel: &mut Vec<String>, raison: &str| for p in plan { manuel.push(format!("{}  ->  {raison}", p[0])); };
     let dir = dossier_travail();
     let _ = std::fs::create_dir_all(&dir);
     let (fplan, fjournal) = (dir.join("plan.csv"), dir.join("journal.txt"));
@@ -324,10 +360,13 @@ pub fn installer_eleve(plan: &Path, sortie: &Path) {
             continue;
         }
         if f.to_lowercase().ends_with(".exe") {
-            journal.push(format!("OK|{nom}|installeur lance ({f}) ; IP de l'ancien poste : {}", g(r, "Adresse")));
+            let ip = g(r, "Adresse");
+            journal.push(format!("OK|{nom}|installeur lance ({f}){}", if ip.is_empty() { String::new() } else { format!(" ; IP de l'ancien poste : {ip}") }));
             continue;
         }
         let driver = g(r, "Driver");
+        // lancement manuel (bouton Imprimantes) : driver seulement, pas d'imprimante a creer
+        if g(r, "Adresse").is_empty() { journal.push(format!("OK|{nom}|driver ajoute ({driver})")); continue; }
         let script = script_imprimante(&nom, &driver, &g(r, "Adresse"), g(r, "PortTCP").parse().unwrap_or(9100), &g(r, "Protocole"), &g(r, "File"));
         let (_, out) = sys::run(&ps_exe.to_string_lossy(), &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
         let sortie_ps = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");

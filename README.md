@@ -13,11 +13,14 @@ Fonctionne de **Windows 7** a Windows 11 (64 bits) : la sauvegarde peut se faire
   Puis choix : **Lancer AutoBackup7Pro** (sauvegarde complete + verification, voir ci-dessous)
   ou **Sauvegarder une autre session** (se DECONNECTER, ouvrir la session suivante, relancer
   MigHelper ; sur la derniere session, lancer AutoBackup7Pro).
-- **[ a ] Lancer AutoBackup7Pro** (barre du bas) : AutoBackup7Pro + verification seuls, sans
+- **[ a ] AutoBackup7Pro** (barre du bas) : AutoBackup7Pro + verification seuls, sans
   sauvegarde de session (ex. depuis la session `dsi` quand AutoBackup ne se lance pas ailleurs).
 - **⚙ Reglages** (ecrou en haut a droite, touche `r`) : **IP du NAS** de l'EHPAD (192.168.1.15 par defaut),
   utilisee pour l'envoi des PST / Thunderbird et la pastille NAS. Enregistree dans `MigHelper.ini` a cote
   de l'exe (elle suit donc le disque) ; le fichier n'est cree qu'au premier changement.
+- **[ i ] Imprimantes** (barre du bas) : lance a la demande les drivers d'imprimantes integres a MigHelper (un modele
+  ou tous), avec les droits `.\localadmin` (une seule invite Windows), sans sauvegarde ni restauration. Les
+  installeurs du fabricant s'ouvrent : le technicien les deroule et saisit l'adresse IP de l'imprimante.
 - **[ p ] PST → NAS** (barre du bas) : envoie seulement les PST (et le dossier Thunderbird) de la session sur le NAS
   (`\\<IP du NAS>\PST\<session>`, compte `dsi`), sans restauration complete : utile quand la
   sauvegarde AutoBackup est deja faite. Meme choix du dossier de sauvegarde que la restauration.
@@ -167,4 +170,4 @@ Au lancement, l'app interroge `api.github.com/repos/Asashi-Git/MigHelper/release
 apparait : telechargement de `MigHelper.exe`, controle (en-tete MZ + taille), remplacement de
 l'exe en place (l'ancien est renomme `.old` puis supprime au demarrage suivant), redemarrage.
 Hors ligne, l'app fonctionne normalement ("Mise a jour non verifiee").
-`o` ouvrir le dossier, `a` AutoBackup7Pro, `p` PST vers le NAS, `r` reglages, `u` mettre a jour, `q` / `Echap` quitter, molette pour le journal.
+`o` ouvrir le dossier, `a` AutoBackup7Pro, `p` PST vers le NAS, `i` drivers d'imprimantes, `r` reglages, `u` mettre a jour, `q` / `Echap` quitter, molette pour le journal.

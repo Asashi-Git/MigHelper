@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use super::dialog::{self, Kind, WM_MOUSELEAVE};
 use super::grid::{self, Canvas, Fonts};
 use super::{dark_frame, hinstance, mouse_xy, theme, BANNER};
-use crate::win::{autobackup, backup, pst, reglages, restore, sys, update, Ctx, Msg};
+use crate::win::{autobackup, backup, imprimantes, pst, reglages, restore, sys, update, Ctx, Msg};
 use mighelper_core::version::Release;
 
 const CLASS: &str = "MigHelperMain";
@@ -40,11 +40,13 @@ const LOG_W: i32 = 96;
 const BAR_ROW: i32 = 34;
 const BTN_FOLDER: &str = "[ o ] dossier";
 const BTN_QUIT: &str = "[ q ] quitter";
-const BTN_FULL: &str = "[ a ] Lancer AutoBackup7Pro";
-const FULL_COL: i32 = 17;
+const BTN_FULL: &str = "[ a ] AutoBackup7Pro";
+const FULL_COL: i32 = 16;
 const BTN_PST: &str = "[ p ] PST → NAS";
-const PST_COL: i32 = 46;
-const UPDATE_COL: i32 = 63;
+const PST_COL: i32 = 37;
+const BTN_IMPR: &str = "[ i ] Imprimantes";
+const IMPR_COL: i32 = 53;
+const UPDATE_COL: i32 = 71;
 // Ecrou des reglages (en haut a droite)
 const GEAR_COL: i32 = 95;
 const GEAR_ROW: i32 = 1;
@@ -53,7 +55,7 @@ const GEAR_W: i32 = 3;
 type File = Arc<Mutex<VecDeque<Msg>>>;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Act { Save, Restore, Full, Pst, Folder, Update, Reglages, Quit }
+enum Act { Save, Restore, Full, Pst, Impr, Folder, Update, Reglages, Quit }
 
 #[derive(PartialEq)]
 enum MajEtat { Verif, AJour, Dispo, HorsLigne, EnCours }
@@ -104,6 +106,7 @@ fn hits(a: &App) -> Vec<Hit> {
         Hit { act: Act::Folder, col: 2, row: BAR_ROW, w: BTN_FOLDER.len() as i32, h: 1, enabled: a.dossier.is_some() && !a.en_cours },
         Hit { act: Act::Full, col: FULL_COL, row: BAR_ROW, w: BTN_FULL.chars().count() as i32, h: 1, enabled: libre },
         Hit { act: Act::Pst, col: PST_COL, row: BAR_ROW, w: BTN_PST.chars().count() as i32, h: 1, enabled: libre },
+        Hit { act: Act::Impr, col: IMPR_COL, row: BAR_ROW, w: BTN_IMPR.chars().count() as i32, h: 1, enabled: libre },
         Hit { act: Act::Quit, col: COLS - 2 - BTN_QUIT.len() as i32, row: BAR_ROW, w: BTN_QUIT.len() as i32, h: 1, enabled: true },
         Hit { act: Act::Reglages, col: GEAR_COL, row: GEAR_ROW, w: GEAR_W, h: 1, enabled: libre },
     ];
@@ -112,7 +115,7 @@ fn hits(a: &App) -> Vec<Hit> {
     }
     v
 }
-fn btn_update(r: &Release) -> String { format!("[ u ] MAJ v{}", r.version) }
+fn btn_update(r: &Release) -> String { format!("[ u ] v{}", r.version) }
 
 fn hit_at(a: &App, x: i32, y: i32) -> Option<Act> {
     let (c, r) = a.fonts.cell_at(x, y);
@@ -268,9 +271,10 @@ fn draw(a: &App, c: &Canvas) {
     draw_button(c, a, Act::Folder, 2, BTN_FOLDER, theme::FG);
     match &a.release {
         Some(r) => draw_button(c, a, Act::Update, UPDATE_COL, &btn_update(r), theme::AMBER),
-        // (le texte d'etat de la mise a jour est tronque a la place disponible)
-        None => c.text_max(UPDATE_COL, BAR_ROW, &a.maj_txt, (COLS - 4 - BTN_QUIT.len() as i32 - UPDATE_COL) as usize, theme::FAINT),
+        // pas de nouvelle version : l'etat de la mise a jour est affiche en haut a droite
+        None => {}
     }
+    draw_button(c, a, Act::Impr, IMPR_COL, BTN_IMPR, theme::FG);
     draw_button(c, a, Act::Full, FULL_COL, BTN_FULL, theme::FG);
     draw_button(c, a, Act::Pst, PST_COL, BTN_PST, theme::FG);
     draw_button(c, a, Act::Quit, COLS - 2 - BTN_QUIT.len() as i32, BTN_QUIT, theme::FG);
@@ -285,7 +289,7 @@ fn sender(hwnd: HWND, file: File) -> Box<dyn Fn(Msg) + Send> {
     })
 }
 
-enum Mode { Sauvegarde, Restauration(PathBuf), Complete, Pst(PathBuf) }
+enum Mode { Sauvegarde, Restauration(PathBuf), Complete, Pst(PathBuf), Drivers }
 
 fn start(hwnd: HWND, mode: Mode) {
     let file = with(|a| {
@@ -323,6 +327,14 @@ fn start(hwnd: HWND, mode: Mode) {
                 pst::envoyer_nas(&mut ctx, &root);
                 ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
                 ctx.done(Some(root));
+            }
+            Mode::Drivers => {
+                // Drivers d'imprimantes integres, lances a la demande (sans sauvegarde).
+                ctx.log(&format!("=== DRIVERS D'IMPRIMANTES - poste {} - {} ===", sys::env("COMPUTERNAME"), sys::now()));
+                ctx.step("1/1 Drivers d'imprimantes");
+                imprimantes::lancer_drivers(&mut ctx);
+                ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
+                ctx.done(None);
             }
         }));
         if r.is_err() {
@@ -437,6 +449,7 @@ fn perform(hwnd: HWND, act: Act) {
         Act::Full => start(hwnd, Mode::Complete),
         Act::Pst => { if let Some(root) = choisir_sauvegarde(hwnd, "Envoi des PST sur le NAS", "Utiliser cette sauvegarde") { start(hwnd, Mode::Pst(root)); } }
         Act::Reglages => reglages_dialogue(hwnd),
+        Act::Impr => start(hwnd, Mode::Drivers),
         Act::Quit => {
             let busy = with(|a| occupe(a)).unwrap_or(false);
             if !busy || dialog::show("MigHelper", "Une opération est en cours. Quitter quand même ?", Kind::Ask) {
@@ -557,6 +570,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some('u') => Some(Act::Update),
                 Some('a') => Some(Act::Full),
                 Some('p') => Some(Act::Pst),
+                Some('i') => Some(Act::Impr),
                 Some('r') => Some(Act::Reglages),
                 Some('q') => Some(Act::Quit),
                 _ => None,
