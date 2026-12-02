@@ -63,7 +63,7 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   plusieurs installeurs s'ouvrent tous en meme temps, avec un seul mot de passe `localadmin` ;
   le technicien y saisit l'adresse IP (l'ancienne est affichee comme repere). Un driver `.inf` est
   installe par MigHelper, qui cree aussi l'imprimante (nom et IP de l'ancien poste).
-  Modeles actuels : SHARP MX-3051 (installeur Sharp PCL6/PS 64 bits).
+  Modeles actuels : SHARP MX-3051 et SHARP BP-50C31 (meme installeur Sharp PCL6/PS 64 bits, lance une seule fois).
 - **Messagerie** : `Messagerie_<date>.txt` separe les **adresses des comptes** (fiables : session
   Windows, comptes Office / OneDrive, comptes des profils Outlook, identites Thunderbird) des **autres
   adresses trouvees** (a verifier : fichiers de configuration du nouveau Outlook, eM Client...), avec la

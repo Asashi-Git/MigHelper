@@ -16,3 +16,6 @@
 
 # SHARP MX-3051 : installeur Sharp (PCL6 / PS, 64 bits)
 *MX-3051* ; SHARP MX-3051 ; SH_D20_PCL6_PS_2203a_EnglishUS_64bit.exe
+
+# SHARP BP-50C31 : meme installeur Sharp (PCL6 / PS, 64 bits)
+*BP-50C31* ; SHARP BP-50C31 PCL6 ; SH_D20_PCL6_PS_2203a_EnglishUS_64bit.exe

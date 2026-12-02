@@ -103,6 +103,14 @@ mod tests {
         assert!(trouver(&c, "Canon iR", "Canon").is_none());
     }
     #[test]
+    fn catalogue_reel() {
+        let c = lire_catalogue(include_str!("../drivers/imprimantes/catalogue.txt"));
+        let sharp = "SH_D20_PCL6_PS_2203a_EnglishUS_64bit.exe";
+        assert_eq!(trouver(&c, "SHARP MX-3051 PCL6", "Copieur").map(|e| e.inf.as_str()), Some(sharp));
+        assert_eq!(trouver(&c, "SHARP BP-50C31 PCL6", "Copieur").map(|e| e.inf.as_str()), Some(sharp));
+        assert_eq!(trouver(&c, "Pilote inconnu", "SHARP BP-50C31 PCL6").map(|e| e.inf.as_str()), Some(sharp));
+    }
+    #[test]
     fn installeurs() {
         let c = lire_catalogue("*MX-3051* ; *MX-3051*PCL6*|*MX-3051* ; SH_D20.exe\n");
         assert!(c[0].est_installeur());
