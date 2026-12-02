@@ -6,7 +6,6 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 
 use super::theme;
 use crate::win::sys::wide;
@@ -50,7 +49,7 @@ impl Fonts {
         }
         Fonts { normal, bold, symbole, cw, ch, dpi }
     }
-    pub fn for_window(hwnd: HWND) -> Fonts { Fonts::new(unsafe { GetDpiForWindow(hwnd) }) }
+    pub fn for_window(hwnd: HWND) -> Fonts { Fonts::new(crate::win::sys::dpi_fenetre(hwnd)) }
     /// Marge interieure (en pixels) autour de la grille.
     pub fn pad(&self) -> i32 { self.cw }
     /// Taille client (px) necessaire pour une grille cols x rows.

@@ -8,8 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
-use windows_sys::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
-use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE};
 use windows_sys::Win32::UI::Shell::{SHBrowseForFolderW, SHGetPathFromIDListW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -351,7 +350,7 @@ unsafe fn browse(hwnd: HWND) -> Option<PathBuf> {
     if pidl.is_null() { return None; }
     let mut buf = [0u16; 1024];
     let ok = SHGetPathFromIDListW(pidl, buf.as_mut_ptr()) != 0;
-    CoTaskMemFree(pidl as *const _);
+    sys::liberer_com(pidl as *const _);
     if !ok { return None; }
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..n]))).filter(|p| p.is_dir())
@@ -620,7 +619,7 @@ pub fn run() -> Result<(), String> {
         };
         if RegisterClassExW(&wc) == 0 { return Err("enregistrement de la classe de fenetre impossible".into()); }
 
-        let fonts = Fonts::new(GetDpiForSystem());
+        let fonts = Fonts::new(sys::dpi_systeme());
         let (w, h) = window_size(&fonts);
         let x = ((GetSystemMetrics(SM_CXSCREEN) - w) / 2).max(0);
         let y = ((GetSystemMetrics(SM_CYSCREEN) - h) / 2).max(0);
@@ -638,7 +637,7 @@ pub fn run() -> Result<(), String> {
         dialog::set_owner(hwnd);
 
         // Le moniteur de la fenetre peut avoir un autre DPI que le systeme.
-        let dpi = GetDpiForWindow(hwnd);
+        let dpi = sys::dpi_fenetre(hwnd);
         if let Some(Some((w2, h2))) = with(|a| if a.fonts.dpi != dpi { a.fonts = Fonts::new(dpi); Some(window_size(&a.fonts)) } else { None }) {
             SetWindowPos(hwnd, null_mut(), 0, 0, w2, h2, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
         }

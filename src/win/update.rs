@@ -21,13 +21,25 @@ fn last_err(what: &str) -> String {
     format!("{what} (code {})", std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
 }
 
+/// Session WinHTTP : proxy automatique (Windows 8.1+), sinon proxy par defaut (Windows 7) ;
+/// TLS 1.2 force (desactive par defaut sous Windows 7, exige par GitHub et Microsoft).
+unsafe fn session(agent: &str) -> H {
+    let mut s = WinHttpOpen(wide(agent).as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0);
+    if s.is_null() { s = WinHttpOpen(wide(agent).as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0); }
+    if !s.is_null() {
+        let p: u32 = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_1;
+        WinHttpSetOption(s, WINHTTP_OPTION_SECURE_PROTOCOLS, &p as *const u32 as *const _, 4);
+    }
+    H(s)
+}
+
 /// GET HTTPS (redirections suivies automatiquement par WinHTTP). Renvoie le corps.
 pub fn get(url: &str, accept: &str) -> Result<Vec<u8>, String> {
     let rest = url.strip_prefix("https://").ok_or("URL non HTTPS")?;
     let (host, path) = match rest.find('/') { Some(i) => (&rest[..i], &rest[i..]), None => (rest, "/") };
     let agent = format!("MigHelper/{}", env!("CARGO_PKG_VERSION"));
     unsafe {
-        let s = H(WinHttpOpen(wide(&agent).as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0));
+        let s = session(&agent);
         if s.0.is_null() { return Err(last_err("initialisation reseau impossible")); }
         let c = H(WinHttpConnect(s.0, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0));
         if c.0.is_null() { return Err(last_err("connexion impossible")); }
@@ -66,7 +78,7 @@ fn envoyer(methode: &str, url: &str, entetes: &str, corps: &[u8]) -> Result<Req,
     let (host, path) = match rest.find('/') { Some(i) => (&rest[..i], &rest[i..]), None => (rest, "/") };
     let agent = format!("MigHelper/{}", env!("CARGO_PKG_VERSION"));
     unsafe {
-        let s = H(WinHttpOpen(wide(&agent).as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0));
+        let s = session(&agent);
         if s.0.is_null() { return Err(last_err("initialisation reseau impossible")); }
         // resolution, connexion, envoi : 60 s ; attente des donnees : 2 min
         WinHttpSetTimeouts(s.0, 60_000, 60_000, 60_000, 120_000);

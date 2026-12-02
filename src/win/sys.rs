@@ -15,7 +15,7 @@ use windows_sys::Win32::Graphics::Printing::{
     EnumPrintersW, GetDefaultPrinterW, PRINTER_ATTRIBUTE_SHARED, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_INFO_2W,
 };
 use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
-use windows_sys::Win32::System::Com::CoTaskMemFree;
+
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
@@ -45,7 +45,7 @@ pub fn known_folder(id: &GUID) -> Option<PathBuf> {
         let mut p = null_mut();
         let hr = SHGetKnownFolderPath(id, 0, null_mut(), &mut p);
         let r = if hr >= 0 { Some(PathBuf::from(from_wide_ptr(p))) } else { None };
-        if !p.is_null() { CoTaskMemFree(p as *const _); }
+        if !p.is_null() { liberer_com(p as *const _); }
         r.filter(|s| !s.as_os_str().is_empty())
     }
 }
@@ -297,4 +297,50 @@ pub fn ping(ip: [u8; 4], essais: u32, timeout_ms: u32) -> bool {
         IcmpCloseHandle(h);
         ok
     }
+}
+
+// ------------------------------- Compatibilite Windows 7 -------------------------------
+// Aucune fonction posterieure a Windows 7 n'est importee directement (sinon l'exe ne demarre
+// pas) : celles de Windows 10 sont cherchees a l'execution, avec un repli.
+
+/// CoTaskMemFree d'ole32.dll (windows-sys l'importe depuis combase.dll, absente de Windows 7).
+pub unsafe fn liberer_com(p: *const core::ffi::c_void) {
+    #[link(name = "ole32")]
+    extern "system" { fn CoTaskMemFree(pv: *const core::ffi::c_void); }
+    CoTaskMemFree(p)
+}
+
+fn fonction_user32(nom: &[u8]) -> Option<unsafe extern "system" fn() -> isize> {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    unsafe {
+        let m = GetModuleHandleW(wide("user32.dll").as_ptr());
+        if m.is_null() { return None; }
+        GetProcAddress(m, nom.as_ptr())
+    }
+}
+
+/// DPI de l'ecran principal (GetDpiForSystem sous Windows 10, sinon GetDeviceCaps).
+pub fn dpi_systeme() -> u32 {
+    if let Some(f) = fonction_user32(b"GetDpiForSystem\0") {
+        let f: unsafe extern "system" fn() -> u32 = unsafe { std::mem::transmute(f) };
+        let d = unsafe { f() };
+        if d > 0 { return d; }
+    }
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, LOGPIXELSX};
+    unsafe {
+        let dc = GetDC(null_mut());
+        let d = GetDeviceCaps(dc, LOGPIXELSX as i32);
+        ReleaseDC(null_mut(), dc);
+        if d > 0 { d as u32 } else { 96 }
+    }
+}
+
+/// DPI du moniteur d'une fenetre (GetDpiForWindow sous Windows 10, sinon DPI systeme).
+pub fn dpi_fenetre(hwnd: windows_sys::Win32::Foundation::HWND) -> u32 {
+    if let Some(f) = fonction_user32(b"GetDpiForWindow\0") {
+        let f: unsafe extern "system" fn(windows_sys::Win32::Foundation::HWND) -> u32 = unsafe { std::mem::transmute(f) };
+        let d = unsafe { f(hwnd) };
+        if d > 0 { return d; }
+    }
+    dpi_systeme()
 }

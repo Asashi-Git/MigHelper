@@ -6,6 +6,7 @@ imprimantes (liste), messagerie (adresses), fichiers RDP. Application Windows na
 
 ## Utilisation
 Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (double-clic).
+Fonctionne de **Windows 7** a Windows 11 (64 bits) : la sauvegarde peut se faire sur un ancien poste Windows 7.
 - **1. SAUVEGARDER** : cree sur le Bureau un dossier de sauvegarde au nom de l'utilisateur
   (ou dans `%USERPROFILE%` si le Bureau est dans OneDrive) avec favoris (HTML), CSV des mots de passe, .crd des identifiants, lecteurs
   reseau, imprimantes, adresses mail, fichiers .rdp, et un rapport `_rapport_<date>.txt`.
@@ -152,7 +153,8 @@ Toute erreur inattendue est affichee dans une boite de dialogue (plus de fermetu
 
 ## Build et publication : uniquement par GitHub Actions
 Pas de build local. Chaque push sur `main` lance `.github/workflows/build.yml` :
-tests, build release (`+crt-static` : aucune DLL Visual C++ requise), artefact, puis
+tests, build release (`+crt-static` : aucune DLL Visual C++ requise ; cible `x86_64-win7-windows-msvc`
+en nightly figee pour rester compatible Windows 7, controle par `tools/imports-win7.ps1`), artefact, puis
 **publication automatique d'une Release `vX.Y.Z`** si la version de `Cargo.toml` n'en a pas encore.
 
 **Publier une mise a jour** : augmenter `version` dans `Cargo.toml` (et `Cargo.lock`), pousser sur `main`.

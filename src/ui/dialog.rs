@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Once;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
@@ -256,7 +255,7 @@ fn choose_ex(title: &str, text: &str, kind: Kind, labels: &[&str], cancel: usize
     let labels: Vec<&str> = if labels.is_empty() { vec!["   OK   "] } else { labels.to_vec() };
     let cancel = cancel.min(labels.len() - 1);
     let owner = owner();
-    let fonts = if owner.is_null() { Fonts::new(unsafe { GetDpiForSystem() }) } else { Fonts::for_window(owner) };
+    let fonts = if owner.is_null() { Fonts::new(crate::win::sys::dpi_systeme()) } else { Fonts::for_window(owner) };
     let mut lines: Vec<(String, windows_sys::Win32::Foundation::COLORREF)> = Vec::new();
     for logique in text.trim_end().split('\n') {
         let col = line_color(logique);

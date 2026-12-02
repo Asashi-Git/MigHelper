@@ -33,8 +33,23 @@ jobs:
       - name: Tests
         run: cargo test --release
 
-      - name: Build release
-        run: cargo build --release
+      # Build pour Windows 7 et plus : la bibliotheque standard de Rust ne gere plus Windows 7
+      # (GetSystemTimePreciseAsFileTime, WaitOnAddress... introuvables au lancement), sauf avec la
+      # cible x86_64-win7-windows-msvc, compilee depuis les sources (nightly figee + rust-src).
+      - name: Toolchain Windows 7
+        run: rustup toolchain install nightly-2026-11-20 --profile minimal --component rust-src
+
+      - name: Build release (Windows 7+)
+        shell: pwsh
+        run: |
+          cargo +nightly-2026-11-20 build --release -Z build-std --target x86_64-win7-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/x86_64-win7-windows-msvc/release/MigHelper.exe dist/MigHelper.exe
+
+      - name: Controle compatibilite Windows 7
+        shell: pwsh
+        run: ./tools/imports-win7.ps1 -Exe dist/MigHelper.exe
 
       - name: Version
         id: ver
@@ -49,7 +64,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MigHelper-${{ steps.ver.outputs.version }}
-          path: target/release/MigHelper.exe
+          path: dist/MigHelper.exe
 
       - name: Publier la release v${{ steps.ver.outputs.version }}
         if: github.ref == 'refs/heads/main' && steps.ver.outputs.exists == 'false'
@@ -60,7 +75,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           make_latest: true
-          files: target/release/MigHelper.exe
+          files: dist/MigHelper.exe
 
       # Version deja publiee : l'exe va dans la prerelease "preview" (build de developpement),
       # ignoree par la mise a jour automatique (qui ne lit que la derniere release stable).
@@ -88,5 +103,5 @@ jobs:
           prerelease: true
           make_latest: false
           target_commitish: ${{ github.sha }}
-          files: target/release/MigHelper.exe
+          files: dist/MigHelper.exe
           overwrite_files: true
