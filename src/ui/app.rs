@@ -289,7 +289,7 @@ fn sender(hwnd: HWND, file: File) -> Box<dyn Fn(Msg) + Send> {
     })
 }
 
-enum Mode { Sauvegarde, Restauration(PathBuf), Complete, Pst(PathBuf), Drivers }
+enum Mode { Sauvegarde, Restauration(PathBuf), Complete, Pst(PathBuf), Drivers(Option<PathBuf>) }
 
 fn start(hwnd: HWND, mode: Mode) {
     let file = with(|a| {
@@ -328,13 +328,25 @@ fn start(hwnd: HWND, mode: Mode) {
                 ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
                 ctx.done(Some(root));
             }
-            Mode::Drivers => {
-                // Drivers d'imprimantes integres, lances a la demande (sans sauvegarde).
-                ctx.log(&format!("=== DRIVERS D'IMPRIMANTES - poste {} - {} ===", sys::env("COMPUTERNAME"), sys::now()));
-                ctx.step("1/1 Drivers d'imprimantes");
-                imprimantes::lancer_drivers(&mut ctx);
+            Mode::Drivers(root) => {
+                // Imprimantes de l'ancien poste (liste du dossier de sauvegarde) reinstallees comme a la
+                // restauration ; sans sauvegarde (ou sans liste) : choix manuel parmi les drivers integres.
+                let liste = root.as_ref().map(|r| r.join("_restauration").join("imprimantes.csv")).filter(|f| f.is_file());
+                if let (Some(r), Some(_)) = (&root, &liste) { ctx.log_file = Some(r.join(format!("_imprimantes_{}.txt", sys::today()))); }
+                ctx.log(&format!("=== IMPRIMANTES - poste {} - {} ===", sys::env("COMPUTERNAME"), sys::now()));
+                ctx.step("1/1 Imprimantes");
+                match (&root, &liste) {
+                    (Some(r), Some(_)) => {
+                        ctx.log(&format!("Imprimantes de l'ancien poste : {}", r.display()));
+                        imprimantes::restaurer(&mut ctx, r);
+                    }
+                    _ => {
+                        if let Some(r) = &root { ctx.log(&format!("INFO    : pas de liste d'imprimantes dans {} : choix manuel des drivers", r.display())); }
+                        imprimantes::lancer_drivers(&mut ctx);
+                    }
+                }
                 ctx.log(&format!("=== Termine : {} erreur(s) ===", ctx.erreurs));
-                ctx.done(None);
+                ctx.done(if liste.is_some() { root } else { None });
             }
         }));
         if r.is_err() {
@@ -449,7 +461,8 @@ fn perform(hwnd: HWND, act: Act) {
         Act::Full => start(hwnd, Mode::Complete),
         Act::Pst => { if let Some(root) = choisir_sauvegarde(hwnd, "Envoi des PST sur le NAS", "Utiliser cette sauvegarde") { start(hwnd, Mode::Pst(root)); } }
         Act::Reglages => reglages_dialogue(hwnd),
-        Act::Impr => start(hwnd, Mode::Drivers),
+        // sauvegarde de la session (liste des imprimantes) ; aucune : choix manuel des drivers
+        Act::Impr => { let root = choisir_sauvegarde(hwnd, "Imprimantes", "Reinstaller les imprimantes de cette sauvegarde"); start(hwnd, Mode::Drivers(root)); }
         Act::Quit => {
             let busy = with(|a| occupe(a)).unwrap_or(false);
             if !busy || dialog::show("MigHelper", "Une opération est en cours. Quitter quand même ?", Kind::Ask) {

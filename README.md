@@ -18,9 +18,12 @@ Fonctionne de **Windows 7** a Windows 11 (64 bits) : la sauvegarde peut se faire
 - **⚙ Reglages** (ecrou en haut a droite, touche `r`) : **IP du NAS** de l'EHPAD (192.168.1.15 par defaut),
   utilisee pour l'envoi des PST / Thunderbird et la pastille NAS. Enregistree dans `MigHelper.ini` a cote
   de l'exe (elle suit donc le disque) ; le fichier n'est cree qu'au premier changement.
-- **[ i ] Imprimantes** (barre du bas) : lance a la demande les drivers d'imprimantes integres a MigHelper (un modele
-  ou tous), avec les droits `.\localadmin` (une seule invite Windows), sans sauvegarde ni restauration. Les
-  installeurs du fabricant s'ouvrent : le technicien les deroule et saisit l'adresse IP de l'imprimante.
+- **[ i ] Imprimantes** (barre du bas) : reinstalle seulement les imprimantes, sans restauration complete. Meme
+  choix du dossier de sauvegarde que la restauration ; MigHelper lit la liste des imprimantes de l'ancien poste
+  (`_restauration\imprimantes.csv`) et fait exactement l'etape Imprimantes de la restauration : drivers du
+  catalogue lances avec `.\localadmin` (une seule invite Windows), imprimantes de serveur reconnectees,
+  imprimante par defaut remise, le reste liste "A FAIRE" (journal `_imprimantes_<date>.txt` dans le dossier).
+  Sans sauvegarde (selection annulee) ou sans liste : choix manuel parmi les drivers integres (un modele ou tous).
 - **[ p ] PST → NAS** (barre du bas) : envoie seulement les PST (et le dossier Thunderbird) de la session sur le NAS
   (`\\<IP du NAS>\PST\<session>`, compte `dsi`), sans restauration complete : utile quand la
   sauvegarde AutoBackup est deja faite. Meme choix du dossier de sauvegarde que la restauration.
