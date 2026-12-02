@@ -277,8 +277,6 @@ pub fn est_reseau(p: &Path) -> bool {
 // ------------------------------- Reseau -------------------------------
 /// Serveur interne dont la joignabilite decide de Sophos Connect SSO.
 pub const SERVEUR_INTERNE: [u8; 4] = [10, 10, 10, 26];
-/// NAS des EHPAD apres migration (adresse cible ; affiche dans l'interface).
-pub const NAS_EHPAD: [u8; 4] = [192, 168, 1, 15];
 pub fn ip_txt(ip: [u8; 4]) -> String { format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]) }
 
 /// Ping ICMP (IcmpSendEcho, sans droits admin ni fenetre). `essais` tentatives de `timeout_ms`.

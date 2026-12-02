@@ -9,6 +9,7 @@ pub mod mail;
 pub mod majwin;
 pub mod pst;
 pub mod raccourcis;
+pub mod reglages;
 pub mod restore;
 pub mod sys;
 pub mod update;
@@ -30,7 +31,7 @@ pub enum Msg {
     MajErreur(String),
     /// Resultat du ping du serveur interne (pastille sous l etat de mise a jour).
     Ping(bool),
-    /// Resultat du ping du NAS de l EHPAD (192.168.1.15).
+    /// Resultat du ping du NAS de l EHPAD (adresse reglable).
     PingNas(bool),
     /// Etat de la mise a jour Windows 11 du disque (texte court, niveau 0 info / 1 ok / 2 en cours / 3 erreur).
     WinMaj(String, u8),

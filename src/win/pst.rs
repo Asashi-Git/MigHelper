@@ -1,6 +1,6 @@
 //! PST Outlook : TOUS les PST de la session, sauvegardes par AutoBackup7Pro dans
 //! `BACKUP\<date>\<poste>\<session>\archive\OutlookPST` sur le disque de migration, sont envoyes
-//! DIRECTEMENT du disque vers le NAS de l'EHPAD (`\\192.168.1.15\PST\<session>`) : aucune copie
+//! DIRECTEMENT du disque vers le NAS de l'EHPAD (`\\<NAS>\PST\<session>`, adresse du NAS reglable) : aucune copie
 //! sur le poste.
 
 use std::path::{Path, PathBuf};
@@ -10,8 +10,7 @@ use super::{file_name, read_text, walk, Ctx};
 use crate::ui::dialog::{self, Kind};
 use mighelper_core::pst::{self as p, Action, Origine};
 
-/// NAS de l'EHPAD (toujours la meme adresse) et partage des PST.
-pub const NAS: &str = "192.168.1.15";
+/// Partage des PST sur le NAS de l EHPAD (adresse du NAS : reglage, voir `reglages`).
 const PARTAGE: &str = "PST";
 /// Compte administrateur du NAS utilise pour l'envoi (identite reseau seulement, sans lecteur reseau).
 const COMPTE_NAS: &str = "dsi";
@@ -152,11 +151,11 @@ fn etat_erreur(code: Option<i32>) -> &'static str {
 }
 
 /// Lance MigHelper avec l'identite reseau de dsi. Renvoie le handle du processus.
-fn lancer_netonly(args: &str, mdp: &str) -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
+fn lancer_netonly(nas: &str, args: &str, mdp: &str) -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
     use windows_sys::Win32::System::Threading::{CreateProcessWithLogonW, CREATE_NO_WINDOW, LOGON_NETCREDENTIALS_ONLY, PROCESS_INFORMATION, STARTUPINFOW};
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = wide(&format!("\"{}\" {args}", exe.display()));
-    let (u, d, m, app) = (wide(COMPTE_NAS), wide(NAS), wide(mdp), wide(&exe.to_string_lossy()));
+    let (u, d, m, app) = (wide(COMPTE_NAS), wide(nas), wide(mdp), wide(&exe.to_string_lossy()));
     unsafe {
         let mut si: STARTUPINFOW = std::mem::zeroed();
         si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
@@ -170,7 +169,7 @@ fn lancer_netonly(args: &str, mdp: &str) -> Result<windows_sys::Win32::Foundatio
 }
 
 /// Derniere etape de la restauration : envoie tous les PST de la session, DIRECTEMENT depuis le
-/// disque de migration, dans \\192.168.1.15\PST\<session> (compte dsi, mot de passe demande une fois).
+/// disque de migration, dans \\<NAS>\PST\<session> (compte dsi, mot de passe demande une fois).
 pub fn envoyer_nas(ctx: &mut Ctx, root: &Path) {
     let o = origine(root);
     let Some((pst, local)) = pst_de_la_session(ctx, &o) else { return };
@@ -195,8 +194,9 @@ pub fn tester_nas(ctx: &mut Ctx, dossier: &Path, session: &str, conserver: bool)
 fn envoyer(ctx: &mut Ctx, pst: &[(PathBuf, String, u64)], local: &Path, session: &str, nettoyer: bool) {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    let nas = super::reglages::nas_txt();
     let session: String = session.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
-    let cible = PathBuf::from(format!(r"\\{NAS}\{PARTAGE}\{session}"));
+    let cible = PathBuf::from(format!(r"\\{nas}\{PARTAGE}\{session}"));
     let total: u64 = pst.iter().map(|(_, _, t)| *t).sum();
     let n_tb = pst.iter().filter(|(_, n, _)| est_thunderbird(n)).count();
     let quoi = if n_tb == 0 { format!("{} PST", pst.len()) }
@@ -218,7 +218,7 @@ fn envoyer(ctx: &mut Ctx, pst: &[(PathBuf, String, u64)], local: &Path, session:
         ctx.log(&format!("            a copier a la main de {} vers {}", local.display(), cible.display()));
     };
     let corriger = |titre: &str, texte: String| dialog::choose(titre, &texte, Kind::Warn, &["Reessayer", "Passer"], 1) == 0;
-    let demande = format!("Envoi des PST de la session sur le NAS :\n  {}\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({NAS}) :", cible.display());
+    let demande = format!("Envoi des PST de la session sur le NAS :\n  {}\n\n» Mot de passe du compte « {COMPTE_NAS} » du NAS ({nas}) :", cible.display());
     let mut msg = demande.clone();
     // Mot de passe garde en memoire le temps de l'etape (reessais sans le redemander), jamais ecrit.
     let mut mdp: Option<String> = None;
@@ -230,7 +230,7 @@ fn envoyer(ctx: &mut Ctx, pst: &[(PathBuf, String, u64)], local: &Path, session:
             }
         }
         let _ = std::fs::remove_file(&fjournal);
-        let h = match lancer_netonly(&args, mdp.as_deref().unwrap_or("")) {
+        let h = match lancer_netonly(&nas, &args, mdp.as_deref().unwrap_or("")) {
             Ok(h) => h,
             Err(e) => { ctx.err(&format!("NAS : lancement de l'envoi avec le compte {COMPTE_NAS} impossible ({e})")); a_la_main(ctx, "lancement impossible"); break; }
         };
@@ -267,19 +267,19 @@ fn envoyer(ctx: &mut Ctx, pst: &[(PathBuf, String, u64)], local: &Path, session:
             "PARTAGE" => {
                 // Un dossier PARTAGE du NAS ne se cree pas depuis Windows (meme en admin) : interface du NAS.
                 if corriger("NAS - dossier PST absent", format!(
-                    "Le dossier partage « {PARTAGE} » n'existe pas sur le NAS ({NAS}).\n\n» Creez-le depuis l'interface d'administration du NAS (dossier partage « {PARTAGE} »).\n» Donnez au compte « {COMPTE_NAS} » les droits LECTURE et ECRITURE dessus.\n» Puis cliquez « Reessayer »."))
+                    "Le dossier partage « {PARTAGE} » n'existe pas sur le NAS ({nas}).\n\n» Creez-le depuis l'interface d'administration du NAS (dossier partage « {PARTAGE} »).\n» Donnez au compte « {COMPTE_NAS} » les droits LECTURE et ECRITURE dessus.\n» Puis cliquez « Reessayer »."))
                 { continue; }
                 a_la_main(ctx, &format!("dossier partage {PARTAGE} absent du NAS"));
                 break;
             }
             "DROITS" => {
                 if corriger("NAS - droits du compte dsi", format!(
-                    "Le compte « {COMPTE_NAS} » ne peut pas ecrire dans \\\\{NAS}\\{PARTAGE}.\n\n» Sur le NAS, donnez a « {COMPTE_NAS} » les droits LECTURE et ECRITURE\n  sur le dossier partage « {PARTAGE} ».\n» Puis cliquez « Reessayer »."))
+                    "Le compte « {COMPTE_NAS} » ne peut pas ecrire dans \\\\{nas}\\{PARTAGE}.\n\n» Sur le NAS, donnez a « {COMPTE_NAS} » les droits LECTURE et ECRITURE\n  sur le dossier partage « {PARTAGE} ».\n» Puis cliquez « Reessayer »."))
                 { continue; }
                 a_la_main(ctx, &format!("droits du compte {COMPTE_NAS} sur {PARTAGE}"));
                 break;
             }
-            "INJOIGNABLE" => { a_la_main(ctx, &format!("NAS {NAS} injoignable : {detail}")); break; }
+            "INJOIGNABLE" => { a_la_main(ctx, &format!("NAS {nas} injoignable : {detail}")); break; }
             "" => { ctx.err("NAS : l'envoi s'est arrete sans resultat"); a_la_main(ctx, "envoi interrompu"); break; }
             _ => { ctx.err(&format!("NAS : {detail}")); a_la_main(ctx, "erreur d'acces au NAS"); break; }
         }

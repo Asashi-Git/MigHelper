@@ -15,6 +15,7 @@ use crate::win::sys::wide;
 pub struct Fonts {
     pub normal: HFONT,
     pub bold: HFONT,
+    pub symbole: HFONT,
     pub cw: i32,
     pub ch: i32,
     pub dpi: u32,
@@ -30,6 +31,11 @@ impl Fonts {
         };
         let normal = mk(FW_NORMAL);
         let bold = mk(FW_BOLD);
+        // pictogrammes absents de Consolas (ex. ⚙)
+        let symbole = unsafe {
+            CreateFontW(h, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_DEFAULT_PRECIS as u32,
+                CLIP_DEFAULT_PRECIS as u32, ANTIALIASED_QUALITY as u32, (VARIABLE_PITCH | FF_DONTCARE) as u32, wide("Segoe UI Symbol").as_ptr())
+        };
         let (mut cw, mut ch) = (8, 16);
         unsafe {
             let dc = GetDC(null_mut());
@@ -42,7 +48,7 @@ impl Fonts {
             SelectObject(dc, old);
             ReleaseDC(null_mut(), dc);
         }
-        Fonts { normal, bold, cw, ch, dpi }
+        Fonts { normal, bold, symbole, cw, ch, dpi }
     }
     pub fn for_window(hwnd: HWND) -> Fonts { Fonts::new(unsafe { GetDpiForWindow(hwnd) }) }
     /// Marge interieure (en pixels) autour de la grille.
@@ -63,6 +69,7 @@ impl Drop for Fonts {
         unsafe {
             DeleteObject(self.normal);
             DeleteObject(self.bold);
+            DeleteObject(self.symbole);
         }
     }
 }
@@ -89,6 +96,22 @@ impl<'a> Canvas<'a> {
         }
     }
     pub fn text(&self, col: i32, row: i32, s: &str, color: COLORREF) { self.run(col, row, s, color, false) }
+
+    /// Pictogramme (police symboles), centre sur `cells` cellules.
+    pub fn symbole(&self, col: i32, row: i32, cells: i32, s: &str, color: COLORREF) {
+        let w: Vec<u16> = s.encode_utf16().collect();
+        if w.is_empty() { return; }
+        let (x, y) = self.px(col, row);
+        unsafe {
+            SelectObject(self.dc, self.f.symbole);
+            SetTextColor(self.dc, color);
+            let mut sz: windows_sys::Win32::Foundation::SIZE = std::mem::zeroed();
+            GetTextExtentPoint32W(self.dc, w.as_ptr(), w.len() as i32, &mut sz);
+            let dx = ((cells * self.f.cw - sz.cx) / 2).max(0);
+            let dy = ((self.f.ch - sz.cy) / 2).max(0);
+            ExtTextOutW(self.dc, x + dx, y + dy, 0, null(), w.as_ptr(), w.len() as u32, null());
+        }
+    }
     pub fn bold(&self, col: i32, row: i32, s: &str, color: COLORREF) { self.run(col, row, s, color, true) }
 
     /// Texte tronque a `max` caracteres (avec "...").

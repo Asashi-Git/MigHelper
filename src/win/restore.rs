@@ -106,7 +106,7 @@ pub fn run(ctx: &mut Ctx, root: PathBuf) {
     ctx.step("8/9 Favoris");
     favoris(ctx, &fav_dir, &root, &date, &installes);
 
-    // R7. PST + dossier Thunderbird de la session envoyes du disque vers le NAS de l'EHPAD (\\192.168.1.15\PST\<session>, compte dsi) : tout a la fin
+    // R7. PST + dossier Thunderbird de la session envoyes du disque vers le NAS de l EHPAD (\\<NAS>\PST\<session>, compte dsi) : tout a la fin
     ctx.step("9/9 PST et Thunderbird vers le NAS");
     super::pst::envoyer_nas(ctx, &root);
 

@@ -14,8 +14,11 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   MigHelper ; sur la derniere session, lancer AutoBackup7Pro).
 - **[ a ] Lancer AutoBackup7Pro** (barre du bas) : AutoBackup7Pro + verification seuls, sans
   sauvegarde de session (ex. depuis la session `dsi` quand AutoBackup ne se lance pas ailleurs).
+- **⚙ Reglages** (ecrou en haut a droite, touche `r`) : **IP du NAS** de l'EHPAD (192.168.1.15 par defaut),
+  utilisee pour l'envoi des PST / Thunderbird et la pastille NAS. Enregistree dans `MigHelper.ini` a cote
+  de l'exe (elle suit donc le disque) ; le fichier n'est cree qu'au premier changement.
 - **[ p ] PST → NAS** (barre du bas) : envoie seulement les PST (et le dossier Thunderbird) de la session sur le NAS
-  (`\\192.168.1.15\PST\<session>`, compte `dsi`), sans restauration complete : utile quand la
+  (`\\<IP du NAS>\PST\<session>`, compte `dsi`), sans restauration complete : utile quand la
   sauvegarde AutoBackup est deja faite. Meme choix du dossier de sauvegarde que la restauration.
 - **2. RESTAURER** : retrouve le dossier de sauvegarde (Bureau, profil, Telechargements ou dossier
   de l'exe, sinon selection manuelle), applique le theme Windows 11 **Glow** et une image sombre
@@ -33,8 +36,8 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
 - **PST Outlook** (restauration, derniere etape) : MigHelper retrouve la sauvegarde AutoBackup7Pro de la
   session sur le disque (`BACKUP\<date>\<poste>\<session>\archive\OutlookPST`, poste / session / date notes
   par la sauvegarde dans `_restauration\origine.txt`) et envoie **tous** les `.pst` **directement du disque**
-  vers le NAS de l'EHPAD, `\\192.168.1.15\PST\<session>`, ainsi que **tout le dossier Thunderbird** de la
-  sauvegarde (`archive\Thunderbird`, structure conservee) dans `\\192.168.1.15\PST\<session>\Thunderbird` :
+  vers le NAS de l'EHPAD, `\\<IP du NAS>\PST\<session>` (IP reglable, voir Reglages), ainsi que **tout le dossier Thunderbird** de la
+  sauvegarde (`archive\Thunderbird`, structure conservee) dans `\\<IP du NAS>\PST\<session>\Thunderbird` :
   aucune copie sur le poste. Doublons et fichiers
   vides ecartes, taille de chaque envoi controlee, fichiers deja presents de meme taille non renvoyes.
   Sans certitude sur la sauvegarde (poste inconnu et pas de dossier MigHelper dans l'archive), rien
@@ -88,7 +91,7 @@ Lancer `MigHelper.exe` **dans la session de l'utilisateur, sans elevation** (dou
   dans le journal (lignes `WINDOWS :` : mise a jour en cours, avancement tous les 10 %, verification, fin).
 - Sous l'etat de mise a jour, une pastille indique si `10.10.10.26` repond au ping
   (vert = oui, rouge = aucune reponse a 4 pings ; test toutes les 15 s). Juste dessous, meme principe
-  pour le **NAS 192.168.1.15** : vert = le NAS de l'EHPAD a deja ete passe sur cette adresse, rouge = son
+  pour le **NAS** (adresse des Reglages, 192.168.1.15 par defaut) : vert = le NAS de l'EHPAD repond deja sur cette adresse, rouge = son
   IP n'a pas encore ete changee (ou NAS injoignable).
 
 ### Sauvegarde complete AutoBackup7Pro et verification
@@ -128,7 +131,7 @@ MigHelper.exe --test-pst-nas "C:\dossier\avec\des\pst" --session TEST-MIGHELPER 
 Interface "ASCII" en mode sombre (banniere FIGlet, cartes, journal colore). Les etapes
 manuelles (exports/imports dans les navigateurs, Gestionnaire d'identification) s'affichent
 dans des dialogues au meme style. Raccourcis : `1` sauvegarder, `2` restaurer,
-`o` ouvrir le dossier, `u` mettre a jour, `q` / `Echap` quitter, molette pour le journal.
+`o` ouvrir le dossier, `r` reglages, `u` mettre a jour, `q` / `Echap` quitter, molette pour le journal.
 
 ## Architecture
 - `src/lib.rs` (crate `mighelper_core`) : coeur metier portable, teste partout.
@@ -162,4 +165,4 @@ Au lancement, l'app interroge `api.github.com/repos/Asashi-Git/MigHelper/release
 apparait : telechargement de `MigHelper.exe`, controle (en-tete MZ + taille), remplacement de
 l'exe en place (l'ancien est renomme `.old` puis supprime au demarrage suivant), redemarrage.
 Hors ligne, l'app fonctionne normalement ("Mise a jour non verifiee").
-`o` ouvrir le dossier, `a` AutoBackup7Pro, `p` PST vers le NAS, `u` mettre a jour, `q` / `Echap` quitter, molette pour le journal.
+`o` ouvrir le dossier, `a` AutoBackup7Pro, `p` PST vers le NAS, `r` reglages, `u` mettre a jour, `q` / `Echap` quitter, molette pour le journal.
