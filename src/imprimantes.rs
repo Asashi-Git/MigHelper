@@ -106,9 +106,10 @@ mod tests {
     fn catalogue_reel() {
         let c = lire_catalogue(include_str!("../drivers/imprimantes/catalogue.txt"));
         let sharp = "SH_D20_PCL6_PS_2203a_EnglishUS_64bit.exe";
+        let sharp_d33 = "SH_D33_PCL6_PS_2609a_English_64bit.exe";
         assert_eq!(trouver(&c, "SHARP MX-3051 PCL6", "Copieur").map(|e| e.inf.as_str()), Some(sharp));
-        assert_eq!(trouver(&c, "SHARP BP-50C31 PCL6", "Copieur").map(|e| e.inf.as_str()), Some(sharp));
-        assert_eq!(trouver(&c, "Pilote inconnu", "SHARP BP-50C31 PCL6").map(|e| e.inf.as_str()), Some(sharp));
+        assert_eq!(trouver(&c, "SHARP BP-50C31 PCL6", "Copieur").map(|e| e.inf.as_str()), Some(sharp_d33));
+        assert_eq!(trouver(&c, "Pilote inconnu", "SHARP BP-50C31 PCL6").map(|e| e.inf.as_str()), Some(sharp_d33));
     }
     #[test]
     fn installeurs() {

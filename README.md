@@ -64,7 +64,7 @@ Fonctionne de **Windows 7** a Windows 11 (64 bits) : la sauvegarde peut se faire
   plusieurs installeurs s'ouvrent tous en meme temps, avec un seul mot de passe `localadmin` ;
   le technicien y saisit l'adresse IP (l'ancienne est affichee comme repere). Un driver `.inf` est
   installe par MigHelper, qui cree aussi l'imprimante (nom et IP de l'ancien poste).
-  Modeles actuels : SHARP MX-3051 et SHARP BP-50C31 (meme installeur Sharp PCL6/PS 64 bits, lance une seule fois).
+  Modeles actuels : SHARP MX-3051 (installeur Sharp D20 PCL6/PS 64 bits) et SHARP BP-50C31 (installeur Sharp D33 PCL6/PS 64 bits).
 - **Messagerie** : `Messagerie_<date>.txt` separe les **adresses des comptes** (fiables : session
   Windows, comptes Office / OneDrive, comptes des profils Outlook, identites Thunderbird) des **autres
   adresses trouvees** (a verifier : fichiers de configuration du nouveau Outlook, eM Client...), avec la
