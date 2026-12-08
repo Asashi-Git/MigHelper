@@ -187,16 +187,21 @@ fn avec_suffixe(p: &PathBuf, s: &str) -> PathBuf {
 
 /// Telecharge la release et remplace l'exe en cours (Windows autorise le renommage d'un exe lance).
 /// Renvoie le chemin de l'exe a relancer.
-pub fn installer(r: &Release) -> Result<PathBuf, String> {
-    let data = get(&r.url, "application/octet-stream")?;
-    if data.len() < 1024 || &data[..2] != b"MZ" { return Err("le fichier telecharge n'est pas un executable valide".into()); }
-    if r.taille > 0 && data.len() as u64 != r.taille {
-        return Err(format!("taille inattendue ({} octets au lieu de {})", data.len(), r.taille));
-    }
+/// Telechargement directement sur le disque (`.new`, repris s'il a ete interrompu), avec avancement :
+/// l'exe embarque les drivers d'imprimantes (plusieurs centaines de Mo).
+pub fn installer(r: &Release, progres: impl Fn(u64, u64)) -> Result<PathBuf, String> {
     let cur = exe()?;
     let new = avec_suffixe(&cur, ".new");
     let old = avec_suffixe(&cur, ".old");
-    std::fs::write(&new, &data).map_err(|e| format!("ecriture impossible dans le dossier de l'application ({e})"))?;
+    // .new d'une autre version ou deja trop gros : on repart de zero
+    if std::fs::metadata(&new).map(|m| r.taille == 0 || m.len() >= r.taille).unwrap_or(false) { let _ = std::fs::remove_file(&new); }
+    let recu = telecharger(&r.url, &new, |a, b| progres(a, b))
+        .map_err(|e| format!("{e} (reprise au prochain essai)"))?;
+    let invalide = |m: String| { let _ = std::fs::remove_file(&new); Err(m) };
+    if r.taille > 0 && recu != r.taille { return invalide(format!("taille inattendue ({recu} octets au lieu de {})", r.taille)); }
+    let mut entete = [0u8; 2];
+    let lu = std::fs::File::open(&new).and_then(|mut f| { use std::io::Read; f.read_exact(&mut entete) });
+    if recu < 1024 || lu.is_err() || &entete != b"MZ" { return invalide("le fichier telecharge n'est pas un executable valide".into()); }
     let _ = std::fs::remove_file(&old);
     if let Err(e) = std::fs::rename(&cur, &old) {
         let _ = std::fs::remove_file(&new);

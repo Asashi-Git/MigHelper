@@ -25,6 +25,24 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Gros drivers (> 100 Mo, ex. pack HP) en Git LFS : gardes en cache entre les builds pour
+      # ne telecharger depuis LFS que les fichiers nouveaux (quota de bande passante LFS limite).
+      - name: Liste des fichiers LFS
+        shell: bash
+        run: git lfs ls-files -l | cut -d' ' -f1 | sort > .lfs-ids
+      - uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-ids') }}
+          restore-keys: lfs-
+      - name: Fichiers LFS
+        shell: bash
+        run: |
+          git lfs pull
+          git lfs ls-files
+          # controle : plus aucun pointeur LFS a la place d'un driver
+          if grep -rl "version https://git-lfs.github.com/spec" drivers/; then echo "::error::fichier LFS non telecharge"; exit 1; fi
+
       # Problem matchers rustc : les erreurs de compilation apparaissent en annotations.
       - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:

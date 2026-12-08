@@ -19,3 +19,6 @@
 
 # SHARP BP-50C31 : installeur Sharp D33 (PCL6 / PS, 64 bits)
 *BP-50C31* ; SHARP BP-50C31 PCL6 ; SH_D33_PCL6_PS_2609a_English_64bit.exe
+
+# HP (driver universel "HP Universal Printing PCL 6") : pack HP Easy Start LaserJet 4101-4104 (fichier en Git LFS)
+*HP Universal Printing PCL 6* ; HP Universal Printing PCL 6 ; HPEasyStart-16.2.1-LJ4101-4104_UW_4_1_54_4_5330_Webpack.exe

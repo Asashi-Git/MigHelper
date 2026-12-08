@@ -415,9 +415,18 @@ fn lancer_maj(hwnd: HWND) {
     unsafe { SetTimer(hwnd, TIMER_SPIN, 120, None); }
     invalidate(hwnd);
     let tx = sender(hwnd, file);
-    std::thread::spawn(move || match update::installer(&r) {
-        Ok(exe) => tx(Msg::MajPrete(exe)),
-        Err(e) => tx(Msg::MajErreur(e)),
+    std::thread::spawn(move || {
+        let v = r.version.clone();
+        let res = update::installer(&r, |recu, total| {
+            let mo = |o: u64| o / (1024 * 1024);
+            let t = if total > 0 { format!("téléchargement de la version {v} : {} % ({} / {} Mo)", recu * 100 / total, mo(recu), mo(total)) }
+                else { format!("téléchargement de la version {v} : {} Mo", mo(recu)) };
+            tx(Msg::MajProgres(t));
+        });
+        match res {
+            Ok(exe) => tx(Msg::MajPrete(exe)),
+            Err(e) => tx(Msg::MajErreur(e)),
+        }
     });
 }
 
@@ -509,6 +518,7 @@ fn engine(hwnd: HWND) {
                     apres.push(Apres::Erreur(e));
                 }
                 Msg::MajPrete(exe) => apres.push(Apres::Relancer(exe)),
+                Msg::MajProgres(t) => a.maj_txt = t,
                 Msg::Ping(ok) => a.ping = Some(ok),
                 Msg::PingNas(ok) => a.ping_nas = Some(ok),
                 Msg::WinMaj(t, n) => a.win = Some((t, n)),

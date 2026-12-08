@@ -1,3 +1,4 @@
 # Drivers : octets conserves tels quels (une conversion des fins de ligne invaliderait
 # la signature .cat des .inf).
 drivers/** -text -diff
+drivers/imprimantes/HPEasyStart*.exe filter=lfs diff=lfs merge=lfs -text

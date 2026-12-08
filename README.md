@@ -70,7 +70,12 @@ Fonctionne de **Windows 7** a Windows 11 (64 bits) : la sauvegarde peut se faire
   plusieurs installeurs s'ouvrent tous en meme temps, avec un seul mot de passe `localadmin` ;
   le technicien y saisit l'adresse IP (l'ancienne est affichee comme repere). Un driver `.inf` est
   installe par MigHelper, qui cree aussi l'imprimante (nom et IP de l'ancien poste).
-  Modeles actuels : SHARP MX-3051 (installeur Sharp D20 PCL6/PS 64 bits) et SHARP BP-50C31 (installeur Sharp D33 PCL6/PS 64 bits).
+  Modeles actuels : SHARP MX-3051 (installeur Sharp D20 PCL6/PS 64 bits), SHARP BP-50C31 (installeur Sharp D33
+  PCL6/PS 64 bits) et toute imprimante HP au driver **HP Universal Printing PCL 6** (pack HP Easy Start LaserJet
+  4101-4104, 231 Mo).
+  **Fichier de plus de 100 Mo** (limite de GitHub) : il passe par **Git LFS**. Avant de l'ajouter :
+  `git lfs track "drivers/imprimantes/<nom>*.exe"` (regle ecrite dans `.gitattributes`). Le build GitHub
+  recupere les fichiers LFS (gardes en cache entre les builds) ; `MigHelper.exe` grossit d'autant.
 - **Messagerie** : `Messagerie_<date>.txt` separe les **adresses des comptes** (fiables : session
   Windows, comptes Office / OneDrive, comptes des profils Outlook, identites Thunderbird) des **autres
   adresses trouvees** (a verifier : fichiers de configuration du nouveau Outlook, eM Client...), avec la

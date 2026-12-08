@@ -110,6 +110,10 @@ mod tests {
         assert_eq!(trouver(&c, "SHARP MX-3051 PCL6", "Copieur").map(|e| e.inf.as_str()), Some(sharp));
         assert_eq!(trouver(&c, "SHARP BP-50C31 PCL6", "Copieur").map(|e| e.inf.as_str()), Some(sharp_d33));
         assert_eq!(trouver(&c, "Pilote inconnu", "SHARP BP-50C31 PCL6").map(|e| e.inf.as_str()), Some(sharp_d33));
+        let hp = "HPEasyStart-16.2.1-LJ4101-4104_UW_4_1_54_4_5330_Webpack.exe";
+        assert_eq!(trouver(&c, "HP Universal Printing PCL 6", "Accueil").map(|e| e.inf.as_str()), Some(hp));
+        assert_eq!(trouver(&c, "hp universal printing pcl 6 (v7.3.0)", "Accueil").map(|e| e.inf.as_str()), Some(hp));
+        assert!(trouver(&c, "HP Universal Printing PS", "Accueil").is_none());
     }
     #[test]
     fn installeurs() {

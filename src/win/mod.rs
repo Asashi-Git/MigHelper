@@ -28,6 +28,8 @@ pub enum Msg {
     MajDispo(mighelper_core::version::Release),
     /// Mise a jour installee : relancer cet exe.
     MajPrete(PathBuf),
+    /// Avancement du telechargement de la mise a jour (texte de la ligne d etat).
+    MajProgres(String),
     MajErreur(String),
     /// Resultat du ping du serveur interne (pastille sous l etat de mise a jour).
     Ping(bool),
